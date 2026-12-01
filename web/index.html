@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0F5A4A">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Per Ustası">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+<title>Per Ustası</title>
+</head>
+<body>
+<header class="top">
+  <img src="icons/icon-192.png" alt="" class="logo">
+  <div class="titles">
+    <h1>Per Ustası</h1>
+    <p>Istaka fotoğrafından per ve çift hesabı</p>
+  </div>
+  <button id="btnSettings" class="link">Ayarlar</button>
+</header>
+
+<main>
+  <div class="row">
+    <button id="btnCamera" class="primary">Fotoğraf Çek</button>
+    <button id="btnGallery" class="outline">Galeriden Seç</button>
+  </div>
+  <input id="inCamera" type="file" accept="image/*" capture="environment" hidden>
+  <input id="inGallery" type="file" accept="image/*" hidden>
+
+  <div id="photoBox" class="photo" hidden>
+    <canvas id="photo"></canvas>
+  </div>
+  <button id="btnRotate" class="link" hidden>Fotoğrafı 90° döndür ve yeniden tara</button>
+  <p id="status" class="status"></p>
+
+  <section>
+    <h2>Gösterge taşı</h2>
+    <div class="row between">
+      <div class="row gap"><div id="indicator"></div><span id="okeyText" class="muted"></span></div>
+      <button id="btnIndicator" class="outline small">Seç</button>
+    </div>
+  </section>
+
+  <section>
+    <div class="row between">
+      <h2 id="handTitle">Istakadaki taşlar (0)</h2>
+      <div class="row gap">
+        <button id="btnAdd" class="tonal small">+ Taş ekle</button>
+        <button id="btnClear" class="link small">Temizle</button>
+      </div>
+    </div>
+    <p class="muted small-text">Yanlış okunan taşa dokunup düzeltebilir veya silebilirsiniz. Kesikli çerçeve: emin değilim.</p>
+    <div id="hand" class="flow"></div>
+  </section>
+
+  <div id="results"></div>
+</main>
+
+<dialog id="picker">
+  <form method="dialog" class="dlg">
+    <h3 id="pickerTitle">Taş</h3>
+    <div id="pickColors" class="colors"></div>
+    <div id="pickNumbers" class="numbers"></div>
+    <div class="row gap wrap">
+      <button type="button" id="pickFake" class="outline small">Sahte okey</button>
+      <button type="button" id="pickDelete" class="danger small">Sil</button>
+    </div>
+    <div class="row between">
+      <button value="cancel" class="link">Vazgeç</button>
+      <button type="button" id="pickOk" class="primary">Tamam</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="settings">
+  <form method="dialog" class="dlg">
+    <h3>Kurallar</h3>
+    <label>Joker (okey) cezası <input id="rJoker" type="number" inputmode="numeric" min="0"></label>
+    <label>Per ile açma puanı <input id="rOpen" type="number" inputmode="numeric" min="0"></label>
+    <label>Çift ile açma (çift sayısı) <input id="rPairs" type="number" inputmode="numeric" min="0"></label>
+    <label>Çifte gidince ceza çarpanı <input id="rMult" type="number" inputmode="numeric" min="1"></label>
+    <div class="row between">
+      <button type="button" id="rReset" class="link">Varsayılan</button>
+      <button type="button" id="rSave" class="primary">Kaydet</button>
+    </div>
+  </form>
+</dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

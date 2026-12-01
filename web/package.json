@@ -1,0 +1,11 @@
+{
+  "name": "per-ustasi-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Per Ustası — Android ve iOS tarayıcıda çalışan PWA (bağımlılık yok)",
+  "scripts": {
+    "test": "node test/solver.test.mjs && node test/detect.test.mjs test/fixtures 90",
+    "serve": "python3 -m http.server 8080"
+  }
+}

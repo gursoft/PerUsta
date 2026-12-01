@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="512" height="512">
+  <defs>
+    <clipPath id="clip"><rect width="108" height="108" rx="24"/></clipPath>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#14705D"/><stop offset="1" stop-color="#0B4A3D"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#clip)">
+    <rect width="108" height="108" fill="url(#bg)"/>
+    <!-- üç taş: 7-7-7 (kırmızı, mavi, siyah) = geçerli bir grup -->
+    <g fill="#F6EFD9" stroke="#C9BE9A" stroke-width="0.6">
+      <rect x="24" y="36" width="19" height="30" rx="3"/>
+      <rect x="45.5" y="36" width="19" height="30" rx="3"/>
+      <rect x="67" y="36" width="19" height="30" rx="3"/>
+    </g>
+    <g fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M29.5 43.5 L37.5 43.5 L32.5 53.5" stroke="#C62828"/>
+      <path d="M51 43.5 L59 43.5 L54 53.5" stroke="#1E4FA8"/>
+      <path d="M72.5 43.5 L80.5 43.5 L75.5 53.5" stroke="#222222"/>
+    </g>
+    <g fill="none" stroke-width="0.9">
+      <circle cx="33.5" cy="58" r="1.5" stroke="#C62828"/>
+      <circle cx="55" cy="58" r="1.5" stroke="#1E4FA8"/>
+      <circle cx="76.5" cy="58" r="1.5" stroke="#222222"/>
+    </g>
+    <!-- ıstaka -->
+    <rect x="16" y="62" width="76" height="11" rx="3.5" fill="#8A5A33"/>
+    <rect x="16" y="62" width="76" height="4" rx="2" fill="#B07A45"/>
+  </g>
+</svg>

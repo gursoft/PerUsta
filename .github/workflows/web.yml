@@ -1,0 +1,55 @@
+name: Web (Android + iOS PWA)
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Çözücü ve algılama testleri
+        working-directory: web
+        run: npm test
+      - name: Sözdizimi denetimi
+        working-directory: web
+        run: |
+          for f in app.js sw.js core/*.js; do node --check "$f"; done
+      - name: Web paketini hazırla
+        run: |
+          mkdir -p dist
+          cp -r web/index.html web/style.css web/app.js web/sw.js web/manifest.webmanifest web/core web/icons dist/
+          touch dist/.nojekyll
+      - uses: actions/upload-artifact@v4
+        with:
+          name: per-ustasi-web
+          path: dist
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    # Pages açık değilse (Settings > Pages > Source: GitHub Actions) bu adım hata verir; testler yine geçer.
+    continue-on-error: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
