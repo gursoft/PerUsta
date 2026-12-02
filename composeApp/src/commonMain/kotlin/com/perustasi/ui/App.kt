@@ -4,6 +4,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.Dp
@@ -39,10 +45,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,18 +61,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.perustasi.core.Analysis
 import com.perustasi.core.Cell
-import com.perustasi.core.DetectedTile
 import com.perustasi.core.HandSolver
+import com.perustasi.core.ImageOps
 import com.perustasi.core.PairPlan
 import com.perustasi.core.PerPlan
 import com.perustasi.core.Rules
@@ -74,7 +87,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 
 private val PRIMARY = Color(0xFF0F5A4A)
 private val PRIMARY_DARK = Color(0xFF0B4A3D)
@@ -90,22 +106,39 @@ private val INK = listOf(Color(0xFFC62828), Color(0xFFE08E0B), Color(0xFF1E4FA8)
 private val BOX = listOf(Color(0xFFE53935), Color(0xFFFFB300), Color(0xFF1E6FE0), Color(0xFF111111))
 private val FAKE_COLOR = Color(0xFF8E24AA)
 private const val MAX_PHOTO_SIDE = 1600
+private const val AI_SIDE = 1400
 
-private class HandTile(val tile: Tile, val uncertain: Boolean)
+/** Fotoğraf (overlay) koordinatlarında taş kutusu. */
+private class TileBox(val x: Float, val y: Float, val w: Float, val h: Float) {
+    fun contains(p: Offset) = p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h
+}
 
-private class OverlayTile(val x: Int, val y: Int, val w: Int, val h: Int, val row: Int, val color: Int, val number: Int, val fake: Boolean, val ok: Boolean)
+private class HandTile(val tile: Tile, val uncertain: Boolean, val box: TileBox? = null)
 
-private class Overlay(val image: ImageBitmap, val w: Int, val h: Int, val tiles: List<OverlayTile>)
+/** Ekranda gösterilen (algılamanın kullandığı) fotoğraf; kutular bu görüntünün koordinatlarındadır. */
+private class Overlay(val px: IntArray, val image: ImageBitmap, val w: Int, val h: Int)
 
 private fun okeyOf(ind: Tile) = Tile(ind.color, if (ind.number == 13) 1 else ind.number + 1)
 
-private fun rotate90(img: DecodedImage): DecodedImage {
-    val w = img.w
-    val h = img.h
-    val out = IntArray(w * h)
-    // saat yönünde 90°: yeni boyut h x w
-    for (y in 0 until h) for (x in 0 until w) out[x * h + (h - 1 - y)] = img.px[y * w + x]
-    return DecodedImage(out, h, w)
+private fun tileName(t: Tile) = if (t.isValid) t.toString() else "?"
+
+/** Orijinal fotoğrafı derece cinsinden (saat yönü +) döndürür. */
+private fun rotated(img: DecodedImage, deg: Int): DecodedImage {
+    var d = ((deg % 360) + 360) % 360
+    var px = img.px
+    var w = img.w
+    var h = img.h
+    while (d >= 90) {
+        val r = ImageOps.rot90cw(px, w, h)
+        px = r.px; w = r.w; h = r.h
+        d -= 90
+    }
+    if (d != 0) {
+        val r = ImageOps.rotateExpand(px, w, h, d * PI / 180)
+        val s = ImageOps.downscale(r.px, r.w, r.h, MAX_PHOTO_SIDE)
+        px = s.px; w = s.w; h = s.h
+    }
+    return DecodedImage(px, w, h)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -115,41 +148,111 @@ fun App() {
         val scope = rememberCoroutineScope()
         val hand = remember { mutableStateListOf<HandTile>() }
         var indicator by remember { mutableStateOf<Tile?>(null) }
-        var rules by remember { mutableStateOf(Rules()) }
+        var rules by remember { mutableStateOf(SettingsStore.loadRules()) }
+        var ai by remember { mutableStateOf(SettingsStore.loadAi()) }
+        var original by remember { mutableStateOf<DecodedImage?>(null) }
+        var rotDeg by remember { mutableStateOf(0) }
         var source by remember { mutableStateOf<DecodedImage?>(null) }
         var overlay by remember { mutableStateOf<Overlay?>(null) }
         var status by remember { mutableStateOf("Istaka fotoğrafı çekin veya galeriden seçin.") }
         var busy by remember { mutableStateOf(false) }
         var pickerFor by remember { mutableStateOf<PickerTarget?>(null) }
         var showSettings by remember { mutableStateOf(false) }
+        var editorOpen by remember { mutableStateOf(false) }
+        var drawMode by remember { mutableStateOf(false) }
 
-        fun scan(img: DecodedImage) {
-            busy = true
-            status = "Taşlar taranıyor…"
+        fun phoneScan(img: DecodedImage, note: String) {
             scope.launch {
-                delay(30)
                 try {
                     val (res, ov) = withContext(Dispatchers.Default) {
                         val r = TileDetector().detect(img.px, img.w, img.h)
-                        val lastRow = r.tiles.maxOfOrNull { it.row } ?: 0
-                        r to Overlay(
-                            argbToImageBitmap(r.pixels, r.width, r.height), r.width, r.height,
-                            r.tiles.map { OverlayTile(it.x, it.y, it.w, it.h, if (lastRow > 0 && it.row >= lastRow) 1 else 0, it.color, it.number, it.fake, isOk(it)) }
-                        )
+                        r to Overlay(r.pixels, argbToImageBitmap(r.pixels, r.width, r.height), r.width, r.height)
                     }
                     overlay = ov
                     hand.clear()
                     for (t in res.tiles) {
-                        hand.add(HandTile(if (t.fake) Tile.fakeOkey() else Tile(t.color, t.number), !isOk(t)))
+                        val ok = t.isComplete && t.confidence >= 0.5f
+                        hand.add(
+                            HandTile(
+                                if (t.fake) Tile.fakeOkey() else Tile(t.color, t.number), !ok,
+                                TileBox(t.x.toFloat(), t.y.toFloat(), t.w.toFloat(), t.h.toFloat())
+                            )
+                        )
                     }
                     val unsure = hand.count { it.uncertain }
-                    status = if (hand.isEmpty()) "Taş bulunamadı. Fotoğrafı döndürmeyi veya ıstakaya daha yakından çekmeyi deneyin."
-                    else "${hand.size} taş bulundu" + (if (unsure > 0) ", $unsure tanesi için emin değilim (turuncu çerçeve)." else ".") + " Gösterge taşını seçmeyi unutmayın."
+                    status = note + if (hand.isEmpty()) "Taş bulunamadı. Döndürmeyi deneyin veya fotoğrafa dokunup taşları elle kutulayın."
+                    else "${hand.size} taş bulundu" + (if (unsure > 0) ", $unsure tanesi için emin değilim (kesikli çerçeve)." else ".") +
+                        " Eksik taşı fotoğrafa dokunup kutu çizerek ekleyin."
                 } catch (e: Throwable) {
-                    status = "Tarama başarısız: ${e.message}"
+                    status = note + "Tarama başarısız: ${e.message}"
                 }
                 busy = false
             }
+        }
+
+        fun scan(img: DecodedImage) {
+            busy = true
+            val settings = ai
+            val useAi = settings.aiReady
+            status = if (useAi) "${settings.engine.label} ile taşlar tanınıyor…" else "Taşlar taranıyor…"
+            scope.launch {
+                delay(30)
+                if (!useAi) { phoneScan(img, ""); return@launch }
+                try {
+                    val ds = withContext(Dispatchers.Default) { ImageOps.downscale(img.px, img.w, img.h, AI_SIDE) }
+                    val jpeg = withContext(Dispatchers.Default) { encodeJpeg(ds.px, ds.w, ds.h, 85) }
+                    val tiles = AiVision.detect(settings, jpeg)
+                    val bmp = withContext(Dispatchers.Default) { argbToImageBitmap(ds.px, ds.w, ds.h) }
+                    overlay = Overlay(ds.px, bmp, ds.w, ds.h)
+                    hand.clear()
+                    for (t in tiles) {
+                        val b = t.box?.let { TileBox((it[0] * ds.w).toFloat(), (it[1] * ds.h).toFloat(), ((it[2] - it[0]) * ds.w).toFloat(), ((it[3] - it[1]) * ds.h).toFloat()) }
+                        hand.add(HandTile(t.tile, !t.tile.isValid, b))
+                    }
+                    status = if (hand.isEmpty()) "${settings.engine.label} taş bulamadı. Fotoğrafa dokunup taşları elle kutulayın."
+                    else "${settings.engine.label}: ${hand.size} taş bulundu. Yanlış olanı fotoğrafta kutusuna dokunarak düzeltin."
+                    busy = false
+                } catch (e: Throwable) {
+                    phoneScan(img, "${settings.engine.label} hatası: ${e.message}\nTelefonla tarandı: ")
+                }
+            }
+        }
+
+        fun applyRotation(deg: Int) {
+            val o = original ?: return
+            busy = true
+            status = "Döndürülüyor…"
+            rotDeg = ((deg % 360) + 360) % 360
+            scope.launch {
+                val r = withContext(Dispatchers.Default) { rotated(o, rotDeg) }
+                source = r
+                scan(r)
+            }
+        }
+
+        fun addBox(b: TileBox) {
+            val ov = overlay ?: return
+            status = "Kutudaki taş okunuyor…"
+            scope.launch {
+                val t = withContext(Dispatchers.Default) {
+                    TileDetector().readRegion(ov.px, ov.w, ov.h, b.x.toInt(), b.y.toInt(), b.w.toInt(), b.h.toInt())
+                }
+                val tile = if (t.fake) Tile.fakeOkey() else Tile(t.color, t.number)
+                val sure = t.isComplete && t.confidence >= 0.5f
+                val ht = HandTile(tile, !sure, b)
+                hand.add(ht)
+                if (sure) {
+                    status = "Kutudan okundu: ${tileName(tile)}. Yanlışsa kutuya dokunup düzeltin."
+                } else {
+                    status = "Kutudaki taştan emin olamadım; lütfen seçin."
+                    pickerFor = PickerTarget.Edit(ht)
+                }
+            }
+        }
+
+        fun tapAt(p: Offset) {
+            val hit = hand.filter { it.box?.contains(p) == true }.minByOrNull { it.box!!.w * it.box.h }
+            if (hit != null) pickerFor = PickerTarget.Edit(hit)
         }
 
         val picker = rememberImagePicker { bytes ->
@@ -161,91 +264,134 @@ fun App() {
                     status = "Fotoğraf açılamadı."
                     busy = false
                 } else {
+                    original = img
+                    rotDeg = 0
                     source = img
                     scan(img)
                 }
             }
         }
 
-        Column(
-            Modifier.fillMaxSize().background(BG).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                Modifier.fillMaxWidth().shadow(6.dp, RoundedCornerShape(22.dp)).clip(RoundedCornerShape(22.dp))
-                    .background(Brush.verticalGradient(listOf(PRIMARY_LIGHT, PRIMARY_DARK))).padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
+        val okey = indicator?.let { okeyOf(it) }
+
+        Box(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.fillMaxSize().background(BG).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Logo(56.dp)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Per Ustası", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("101 Okey ıstaka çözümleyici", color = Color(0xB3FFFFFF), fontSize = 13.sp)
+                Row(
+                    Modifier.fillMaxWidth().shadow(6.dp, RoundedCornerShape(22.dp)).clip(RoundedCornerShape(22.dp))
+                        .background(Brush.verticalGradient(listOf(PRIMARY_LIGHT, PRIMARY_DARK))).padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Logo(56.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Per Ustası", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("101 Okey ıstaka çözümleyici", color = Color(0xB3FFFFFF), fontSize = 13.sp)
+                    }
+                    Box(
+                        Modifier.size(42.dp).clip(CircleShape).background(Color(0x26FFFFFF)).clickable { showSettings = true },
+                        contentAlignment = Alignment.Center
+                    ) { Text("⚙", color = Color.White, fontSize = 20.sp) }
                 }
-                Box(
-                    Modifier.size(42.dp).clip(CircleShape).background(Color(0x26FFFFFF)).clickable { showSettings = true },
-                    contentAlignment = Alignment.Center
-                ) { Text("⚙", color = Color.White, fontSize = 20.sp) }
-            }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ActionButton("📷", "Fotoğraf çek", primary = true, enabled = !busy, modifier = Modifier.weight(1f)) { picker.camera() }
-                ActionButton("🖼", "Galeriden seç", primary = false, enabled = !busy, modifier = Modifier.weight(1f)) { picker.gallery() }
-            }
-
-            if (overlay == null && hand.isEmpty() && !busy) {
-                Panel {
-                    Text("Nasıl kullanılır?", fontWeight = FontWeight.Bold, color = TEXT, fontSize = 16.sp)
-                    Step(1, "Masadaki gösterge taşını seçin")
-                    Step(2, "Istakanızın fotoğrafını çekin veya galeriden seçin")
-                    Step(3, "Perler, çiftler ve cezalar otomatik hesaplanır")
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ActionButton("📷", "Fotoğraf çek", primary = true, enabled = !busy, modifier = Modifier.weight(1f)) { picker.camera() }
+                    ActionButton("🖼", "Galeriden seç", primary = false, enabled = !busy, modifier = Modifier.weight(1f)) { picker.gallery() }
                 }
-            } else {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (busy) Box(Modifier.size(10.dp).clip(CircleShape).background(GOLD))
-                    if (busy) Spacer(Modifier.width(8.dp))
-                    Text(status, color = MUTED, fontSize = 14.sp, modifier = Modifier.weight(1f))
+
+                Row(
+                    Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White).clickable { showSettings = true }.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val label = if (ai.aiReady) "Yapay zeka: ${ai.engine.label}" else if (ai.engine != Engine.PHONE) "${ai.engine.label} anahtarı yok → Telefon" else "Telefonda tanıma (çevrimdışı)"
+                    Text("Tanıma: ", color = MUTED, fontSize = 13.sp)
+                    Text(label, color = PRIMARY, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
-            }
-            if (source != null) {
-                OutlinedButton(onClick = { source?.let { val r = rotate90(it); source = r; scan(r) } }, enabled = !busy, shape = RoundedCornerShape(12.dp)) { Text("↻  Döndür ve yeniden tara") }
-            }
 
-            overlay?.let { PhotoOverlay(it) }
-
-            Panel {
-                SectionTitle("Gösterge taşı")
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (indicator != null) TileChip(indicator!!)
-                    Text(
-                        indicator?.let { "Okey (joker): " + okeyOf(it) } ?: "Seçilmedi. Masadaki gösterge taşını seçin.",
-                        color = TEXT, fontSize = 14.sp, modifier = Modifier.weight(1f)
-                    )
-                    Button(
-                        onClick = { pickerFor = PickerTarget.Indicator }, shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PRIMARY)
-                    ) { Text(if (indicator == null) "Seç" else "Değiştir") }
-                }
-            }
-
-            val okey = indicator?.let { okeyOf(it) }
-            Panel {
-                SectionTitle("Istakadaki taşlar (${hand.size})")
-                if (hand.isEmpty()) Text("Henüz taş yok. Fotoğraf tarayın ya da elle ekleyin.", color = MUTED, fontSize = 14.sp)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (ht in hand.toList()) {
-                        val joker = okey != null && !ht.tile.fake && ht.tile.color == okey.color && ht.tile.number == okey.number
-                        TileChip(ht.tile, joker = joker, uncertain = ht.uncertain, onClick = { pickerFor = PickerTarget.Edit(ht) })
+                if (overlay == null && hand.isEmpty() && !busy) {
+                    Panel {
+                        Text("Nasıl kullanılır?", fontWeight = FontWeight.Bold, color = TEXT, fontSize = 16.sp)
+                        Step(1, "Masadaki gösterge taşını seçin")
+                        Step(2, "Istakanızın fotoğrafını çekin veya galeriden seçin")
+                        Step(3, "Bulunamayan taşı fotoğrafa dokunup kutu çizerek ekleyin")
+                        Step(4, "Perler, çiftler ve cezalar otomatik hesaplanır")
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        if (busy) Box(Modifier.size(10.dp).clip(CircleShape).background(GOLD))
+                        if (busy) Spacer(Modifier.width(8.dp))
+                        Text(status, color = MUTED, fontSize = 14.sp, modifier = Modifier.weight(1f))
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { pickerFor = PickerTarget.Add }, shape = RoundedCornerShape(12.dp)) { Text("＋ Taş ekle") }
-                    OutlinedButton(onClick = { hand.clear() }, shape = RoundedCornerShape(12.dp)) { Text("Temizle") }
+
+                overlay?.let { ov ->
+                    PhotoView(
+                        ov, hand.toList(), interactive = false, drawMode = false,
+                        modifier = Modifier.fillMaxWidth().aspectRatio(max(0.8f, ov.w.toFloat() / ov.h))
+                            .shadow(4.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(Color.Black),
+                        onTap = { drawMode = false; editorOpen = true },
+                        onBox = {}
+                    )
                 }
+                if (source != null) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { drawMode = true; editorOpen = true }, enabled = !busy && overlay != null, shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PRIMARY)
+                        ) { Text("✏️ Kutu çiz / düzelt") }
+                        OutlinedButton(onClick = { drawMode = false; editorOpen = true }, enabled = overlay != null, shape = RoundedCornerShape(12.dp)) { Text("🔍 Büyüt") }
+                        OutlinedButton(onClick = { applyRotation(rotDeg + 90) }, enabled = !busy, shape = RoundedCornerShape(12.dp)) { Text("↻ Döndür ve yeniden tara") }
+                        OutlinedButton(onClick = { source?.let { scan(it) } }, enabled = !busy, shape = RoundedCornerShape(12.dp)) { Text("⟳ Yeniden tara") }
+                    }
+                }
+
+                Panel {
+                    SectionTitle("Gösterge taşı")
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (indicator != null) TileChip(indicator!!)
+                        Text(
+                            indicator?.let { "Okey (joker): " + okeyOf(it) } ?: "Seçilmedi. Masadaki gösterge taşını seçin.",
+                            color = TEXT, fontSize = 14.sp, modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = { pickerFor = PickerTarget.Indicator }, shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PRIMARY)
+                        ) { Text(if (indicator == null) "Seç" else "Değiştir") }
+                    }
+                }
+
+                Panel {
+                    SectionTitle("Istakadaki taşlar (${hand.size})")
+                    if (hand.isEmpty()) Text("Henüz taş yok. Fotoğraf tarayın ya da elle ekleyin.", color = MUTED, fontSize = 14.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (ht in hand.toList()) {
+                            val joker = okey != null && !ht.tile.fake && ht.tile.color == okey.color && ht.tile.number == okey.number
+                            TileChip(ht.tile, joker = joker, uncertain = ht.uncertain, onClick = { pickerFor = PickerTarget.Edit(ht) })
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { pickerFor = PickerTarget.Add }, shape = RoundedCornerShape(12.dp)) { Text("＋ Taş ekle") }
+                        OutlinedButton(onClick = { hand.clear() }, shape = RoundedCornerShape(12.dp)) { Text("Temizle") }
+                    }
+                }
+
+                if (hand.isNotEmpty()) Results(hand.map { it.tile }, indicator, rules)
+                Spacer(Modifier.height(24.dp))
             }
 
-            if (hand.isNotEmpty()) Results(hand.map { it.tile }, indicator, rules)
-            Spacer(Modifier.height(24.dp))
+            val ov = overlay
+            if (editorOpen && ov != null) {
+                PhotoEditor(
+                    ov, hand.toList(), drawMode, busy, status,
+                    onDrawMode = { drawMode = it },
+                    onClose = { editorOpen = false },
+                    onRotate = { applyRotation(rotDeg + it) },
+                    onTap = { tapAt(it) },
+                    onBox = { addBox(it) }
+                )
+            }
         }
 
         pickerFor?.let { target ->
@@ -266,7 +412,7 @@ fun App() {
                 onDismiss = { pickerFor = null },
                 onOk = { tile ->
                     when (target) {
-                        is PickerTarget.Edit -> { val i = hand.indexOf(target.ht); if (i >= 0) hand[i] = HandTile(tile, false) }
+                        is PickerTarget.Edit -> { val i = hand.indexOf(target.ht); if (i >= 0) hand[i] = HandTile(tile, false, target.ht.box) }
                         PickerTarget.Indicator -> indicator = tile
                         PickerTarget.Add -> hand.add(HandTile(tile, false))
                     }
@@ -274,11 +420,15 @@ fun App() {
                 }
             )
         }
-        if (showSettings) SettingsDialog(rules, { showSettings = false }) { rules = it; showSettings = false }
+        if (showSettings) SettingsDialog(rules, ai, { showSettings = false }) { r, a ->
+            rules = r
+            ai = a
+            SettingsStore.saveRules(r)
+            SettingsStore.saveAi(a)
+            showSettings = false
+        }
     }
 }
-
-private fun isOk(t: DetectedTile) = t.isComplete && t.confidence >= 0.5f
 
 private sealed class PickerTarget {
     object Indicator : PickerTarget()
@@ -286,35 +436,199 @@ private sealed class PickerTarget {
     class Edit(val ht: HandTile) : PickerTarget()
 }
 
+/**
+ * Fotoğraf + taş kutuları. interactive=true iken: iki parmakla yakınlaştır/kaydır, yakınken tek parmakla kaydır,
+ * drawMode'da tek parmakla kutu çiz. Dokunuşlar fotoğraf koordinatında bildirilir.
+ */
 @Composable
-private fun PhotoOverlay(ov: Overlay) {
+private fun PhotoView(
+    ov: Overlay,
+    tiles: List<HandTile>,
+    interactive: Boolean,
+    drawMode: Boolean,
+    modifier: Modifier,
+    onTap: (Offset) -> Unit,
+    onBox: (TileBox) -> Unit
+) {
     val measurer = rememberTextMeasurer()
-    Canvas(Modifier.fillMaxWidth().aspectRatio(ov.w.toFloat() / ov.h).shadow(4.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(Color.Black)) {
-        val sc = size.width / ov.w
-        drawImage(ov.image, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
-        val stroke = max(3f, ov.w / 260f) * sc
-        val fsPx = ov.w / 46f * sc
-        for (t in ov.tiles) {
-            val c = if (t.fake) FAKE_COLOR else BOX[t.color.coerceIn(0, 3)]
-            val eff = if (t.color < 0 && !t.fake) BOX[3] else c
+    var viewSize by remember { mutableStateOf(IntSize.Zero) }
+    var zoom by remember(ov) { mutableFloatStateOf(1f) }
+    var pan by remember(ov) { mutableStateOf(Offset.Zero) }
+    var drag by remember { mutableStateOf<Pair<Offset, Offset>?>(null) }
+    val tapCb = rememberUpdatedState(onTap)
+    val boxCb = rememberUpdatedState(onBox)
+
+    fun fit(): Float = if (viewSize.width == 0 || viewSize.height == 0) 1f else min(viewSize.width.toFloat() / ov.w, viewSize.height.toFloat() / ov.h)
+    fun origin(z: Float, p: Offset): Offset {
+        val s = fit() * z
+        return Offset((viewSize.width - ov.w * s) / 2f, (viewSize.height - ov.h * s) / 2f) + p
+    }
+    fun clampPan(z: Float, p: Offset): Offset {
+        val s = fit() * z
+        val mx = max(0f, (ov.w * s - viewSize.width) / 2f)
+        val my = max(0f, (ov.h * s - viewSize.height) / 2f)
+        return Offset(p.x.coerceIn(-mx, mx), p.y.coerceIn(-my, my))
+    }
+    fun toImage(p: Offset): Offset {
+        val s = fit() * zoom
+        val o = origin(zoom, pan)
+        return Offset((p.x - o.x) / s, (p.y - o.y) / s)
+    }
+
+    Canvas(
+        modifier.clipToBounds().onSizeChanged { viewSize = it }.pointerInput(ov, interactive, drawMode) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val start = down.position
+                var multi = false
+                var moved = false
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val pressed = ev.changes.filter { it.pressed }
+                    if (pressed.isEmpty()) break
+                    if (pressed.size >= 2 && interactive) {
+                        multi = true
+                        moved = true
+                        drag = null
+                        val zc = ev.calculateZoom()
+                        val pc = ev.calculatePan()
+                        val cen = ev.calculateCentroid(useCurrent = true)
+                        val oldZ = zoom
+                        val newZ = (oldZ * zc).coerceIn(1f, 10f)
+                        val oldO = origin(oldZ, pan)
+                        val newO = cen - (cen - oldO) * (newZ / oldZ) + pc
+                        val base = origin(newZ, Offset.Zero)
+                        zoom = newZ
+                        pan = clampPan(newZ, newO - base)
+                        ev.changes.forEach { it.consume() }
+                    } else if (!multi) {
+                        val c = pressed[0]
+                        if ((c.position - start).getDistance() > viewConfiguration.touchSlop) moved = true
+                        if (interactive && drawMode) {
+                            if (moved) drag = start to c.position
+                            c.consume()
+                        } else if (interactive && moved) {
+                            pan = clampPan(zoom, pan + (c.position - c.previousPosition))
+                            c.consume()
+                        }
+                    }
+                }
+                val d = drag
+                drag = null
+                if (!multi) {
+                    if (interactive && drawMode && d != null) {
+                        val a = toImage(d.first)
+                        val b = toImage(d.second)
+                        val x0 = min(a.x, b.x).coerceIn(0f, ov.w.toFloat())
+                        val y0 = min(a.y, b.y).coerceIn(0f, ov.h.toFloat())
+                        val x1 = max(a.x, b.x).coerceIn(0f, ov.w.toFloat())
+                        val y1 = max(a.y, b.y).coerceIn(0f, ov.h.toFloat())
+                        if (x1 - x0 >= 8f && y1 - y0 >= 8f) boxCb.value(TileBox(x0, y0, x1 - x0, y1 - y0))
+                    } else if (!moved) {
+                        tapCb.value(toImage(start))
+                    }
+                }
+            }
+        }
+    ) {
+        val s = fit() * zoom
+        val o = origin(zoom, pan)
+        drawImage(
+            ov.image,
+            dstOffset = IntOffset(o.x.toInt(), o.y.toInt()),
+            dstSize = IntSize((ov.w * s).toInt(), (ov.h * s).toInt())
+        )
+        val stroke = 2.dp.toPx()
+        val boxes = tiles.mapNotNull { t -> t.box?.let { t to it } }
+        val midY = if (boxes.isEmpty()) 0f else boxes.map { it.second.y + it.second.h / 2 }.sorted()[boxes.size / 2]
+        val fs = 11.sp
+        for ((t, b) in boxes) {
+            val c = when {
+                t.tile.fake -> FAKE_COLOR
+                t.tile.color in 0..3 -> BOX[t.tile.color]
+                else -> BOX[3]
+            }
+            val tl = Offset(o.x + b.x * s, o.y + b.y * s)
+            val sz = Size(b.w * s, b.h * s)
             drawRoundRect(
-                eff, Offset(t.x * sc, t.y * sc), Size(t.w * sc, t.h * sc), CornerRadius(stroke),
-                style = Stroke(stroke, pathEffect = if (t.ok) null else PathEffect.dashPathEffect(floatArrayOf(stroke * 3, stroke * 2)))
+                c, tl, sz, CornerRadius(stroke * 1.5f),
+                style = Stroke(stroke, pathEffect = if (t.uncertain) PathEffect.dashPathEffect(floatArrayOf(stroke * 3, stroke * 2)) else null)
             )
-            val txt = if (t.fake) "S" else if (t.number in 1..13) t.number.toString() else "?"
-            val style = TextStyle(color = eff, fontSize = (fsPx / density).sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-            val m = measurer.measure(txt, style)
+            val txt = if (t.tile.fake) "S" else if (t.tile.number in 1..13) t.tile.number.toString() else "?"
+            val m = measurer.measure(txt, TextStyle(color = c, fontSize = fs, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center))
             val pw = m.size.width + stroke * 4
             val ph = m.size.height + stroke
-            val cx = (t.x + t.w / 2f) * sc
-            var top = if (t.row == 1) (t.y + t.h) * sc + stroke else t.y * sc - ph - stroke
-            if (top < 0) top = t.y * sc + stroke
-            if (top + ph > size.height) top = (t.y + t.h) * sc - ph - stroke
+            val cx = tl.x + sz.width / 2
+            val below = b.y + b.h / 2 > midY + b.h * 0.3f
+            var top = if (below) tl.y + sz.height + stroke else tl.y - ph - stroke
+            if (top < 0) top = tl.y + stroke
+            if (top + ph > size.height) top = tl.y + sz.height - ph - stroke
             drawRoundRect(Color(0xEBFFFFFF), Offset(cx - pw / 2, top), Size(pw, ph), CornerRadius(ph / 3))
-            drawRoundRect(eff, Offset(cx - pw / 2, top), Size(pw, ph), CornerRadius(ph / 3), style = Stroke(stroke / 1.5f))
+            drawRoundRect(c, Offset(cx - pw / 2, top), Size(pw, ph), CornerRadius(ph / 3), style = Stroke(stroke / 1.5f))
             drawText(m, topLeft = Offset(cx - m.size.width / 2f, top + (ph - m.size.height) / 2f))
         }
+        drag?.let { (a, b) ->
+            val tl = Offset(min(a.x, b.x), min(a.y, b.y))
+            val sz = Size(abs(a.x - b.x), abs(a.y - b.y))
+            drawRect(Color(0x33E8B04A), tl, sz)
+            drawRect(GOLD, tl, sz, style = Stroke(stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(stroke * 3, stroke * 2))))
+        }
     }
+}
+
+@Composable
+private fun PhotoEditor(
+    ov: Overlay,
+    tiles: List<HandTile>,
+    drawMode: Boolean,
+    busy: Boolean,
+    status: String,
+    onDrawMode: (Boolean) -> Unit,
+    onClose: () -> Unit,
+    onRotate: (Int) -> Unit,
+    onTap: (Offset) -> Unit,
+    onBox: (TileBox) -> Unit
+) {
+    Column(
+        Modifier.fillMaxSize().background(Color(0xFF0E1412)).pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false) } }
+            .safeDrawingPadding().padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onClose, shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A3431))) { Text("✕ Kapat") }
+            Spacer(Modifier.weight(1f))
+            ModeChip("✋ Gezin", !drawMode) { onDrawMode(false) }
+            ModeChip("✏️ Kutu çiz", drawMode) { onDrawMode(true) }
+        }
+        Text(
+            if (drawMode) "Bulunamayan taşın üzerine tek parmakla kutu çizin; taş otomatik okunur. İki parmakla yakınlaştırıp kaydırın."
+            else "İki parmakla yakınlaştırın, parmakla kaydırın. Yanlış okunan taşın kutusuna dokunup düzeltin.",
+            color = Color(0xCCFFFFFF), fontSize = 13.sp
+        )
+        PhotoView(
+            ov, tiles, interactive = true, drawMode = drawMode,
+            modifier = Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)).background(Color.Black),
+            onTap = onTap, onBox = onBox
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            for ((label, deg) in listOf("↺ 90°" to -90, "↺ 15°" to -15, "↻ 15°" to 15, "↻ 90°" to 90)) {
+                OutlinedButton(
+                    onClick = { onRotate(deg) }, enabled = !busy, shape = RoundedCornerShape(10.dp),
+                    contentPadding = ButtonDefaults.TextButtonContentPadding, modifier = Modifier.weight(1f)
+                ) { Text(label, color = if (busy) Color(0x66FFFFFF) else Color.White, fontSize = 13.sp) }
+            }
+        }
+        Text((if (busy) "⏳ " else "") + status + "  (${tiles.size} taş)", color = Color(0xB3FFFFFF), fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        label, color = if (selected) PRIMARY_DARK else Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (selected) GOLD else Color(0xFF2A3431))
+            .clickable { onClick() }.padding(horizontal = 12.dp, vertical = 9.dp)
+    )
 }
 
 @Composable
@@ -544,17 +858,65 @@ private fun TilePickerDialog(title: String, initial: Tile?, allowFake: Boolean, 
     )
 }
 
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SettingsDialog(rules: Rules, onDismiss: () -> Unit, onSave: (Rules) -> Unit) {
+private fun SettingsDialog(rules: Rules, ai: AiSettings, onDismiss: () -> Unit, onSave: (Rules, AiSettings) -> Unit) {
     var joker by remember { mutableStateOf(rules.jokerPenalty.toString()) }
     var open by remember { mutableStateOf(rules.openPoints.toString()) }
     var pairs by remember { mutableStateOf(rules.openPairs.toString()) }
     var mult by remember { mutableStateOf(rules.pairMultiplier.toString()) }
+    var engine by remember { mutableStateOf(ai.engine) }
+    var gKey by remember { mutableStateOf(ai.geminiKey) }
+    var gModel by remember { mutableStateOf(ai.geminiModel) }
+    var cKey by remember { mutableStateOf(ai.claudeKey) }
+    var cModel by remember { mutableStateOf(ai.claudeModel) }
+    var oKey by remember { mutableStateOf(ai.openaiKey) }
+    var oModel by remember { mutableStateOf(ai.openaiModel) }
+    var showKeys by remember { mutableStateOf(false) }
+    val vt = if (showKeys) VisualTransformation.None else PasswordVisualTransformation()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Ayarlar") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Taş tanıma", fontWeight = FontWeight.Bold, color = PRIMARY)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (e in Engine.entries) {
+                        Text(
+                            e.label, color = if (engine == e) Color.White else TEXT, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(if (engine == e) PRIMARY else Color(0xFFE6E2D3))
+                                .clickable { engine = e }.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+                Text(
+                    when (engine) {
+                        Engine.PHONE -> "Fotoğraf telefonda işlenir, internet gerekmez."
+                        else -> "Fotoğraf ${engine.label} servisine gönderilir (internet ve API anahtarı gerekir, ücretlendirilebilir). Hata olursa telefonla taranır."
+                    },
+                    color = MUTED, fontSize = 12.sp
+                )
+                when (engine) {
+                    Engine.PHONE -> {}
+                    Engine.GEMINI -> {
+                        OutlinedTextField(gKey, { gKey = it }, label = { Text("Gemini API anahtarı") }, singleLine = true, visualTransformation = vt)
+                        OutlinedTextField(gModel, { gModel = it }, label = { Text("Gemini modeli") }, singleLine = true)
+                    }
+                    Engine.CLAUDE -> {
+                        OutlinedTextField(cKey, { cKey = it }, label = { Text("Claude API anahtarı") }, singleLine = true, visualTransformation = vt)
+                        OutlinedTextField(cModel, { cModel = it }, label = { Text("Claude modeli") }, singleLine = true)
+                    }
+                    Engine.OPENAI -> {
+                        OutlinedTextField(oKey, { oKey = it }, label = { Text("OpenAI (ChatGPT) API anahtarı") }, singleLine = true, visualTransformation = vt)
+                        OutlinedTextField(oModel, { oModel = it }, label = { Text("OpenAI modeli") }, singleLine = true)
+                    }
+                }
+                if (engine != Engine.PHONE) {
+                    TextButton(onClick = { showKeys = !showKeys }) { Text(if (showKeys) "Anahtarı gizle" else "Anahtarı göster") }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text("Kurallar", fontWeight = FontWeight.Bold, color = PRIMARY)
                 OutlinedTextField(joker, { joker = it }, label = { Text("Elde kalan joker cezası") }, singleLine = true)
                 OutlinedTextField(open, { open = it }, label = { Text("El açma puanı") }, singleLine = true)
                 OutlinedTextField(pairs, { pairs = it }, label = { Text("Çiftle açma (çift sayısı)") }, singleLine = true)
@@ -564,12 +926,20 @@ private fun SettingsDialog(rules: Rules, onDismiss: () -> Unit, onSave: (Rules) 
         confirmButton = {
             TextButton(onClick = {
                 val d = Rules()
-                onSave(Rules(
+                val r = Rules(
                     joker.toIntOrNull()?.takeIf { it >= 0 } ?: d.jokerPenalty,
                     open.toIntOrNull()?.takeIf { it >= 0 } ?: d.openPoints,
                     pairs.toIntOrNull()?.takeIf { it >= 0 } ?: d.openPairs,
                     max(1, mult.toIntOrNull() ?: d.pairMultiplier)
-                ))
+                )
+                val da = AiSettings()
+                val a = AiSettings(
+                    engine,
+                    gKey.trim(), gModel.trim().ifEmpty { da.geminiModel },
+                    cKey.trim(), cModel.trim().ifEmpty { da.claudeModel },
+                    oKey.trim(), oModel.trim().ifEmpty { da.openaiModel }
+                )
+                onSave(r, a)
             }) { Text("Kaydet") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("İptal") } }

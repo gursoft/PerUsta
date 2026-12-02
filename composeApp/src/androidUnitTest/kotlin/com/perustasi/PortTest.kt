@@ -1,6 +1,8 @@
 package com.perustasi
 
+import com.perustasi.core.AiParse
 import com.perustasi.core.HandSolver
+import com.perustasi.core.ImageOps
 import com.perustasi.core.Rules
 import com.perustasi.core.Tile
 import com.perustasi.core.TileDetector
@@ -51,6 +53,54 @@ class PortTest {
         val acc = ok.toDouble() / total
         println("accuracy $ok/$total = $acc")
         assertTrue(acc >= 0.85, "accuracy $acc")
+    }
+
+    @Test
+    fun detectorOnTiltedRack() {
+        // ıstaka 35° yatık çekilmiş gibi: kaba açı araması düzeltmeli
+        val dir = File("../web/test/fixtures")
+        val files = dir.listFiles { f -> f.name.endsWith(".png") }?.sortedBy { it.name } ?: emptyList()
+        var ok = 0
+        var total = 0
+        for (f in files) {
+            val img = Png.decode(f.readBytes())
+            for (deg in intArrayOf(-35, 30)) {
+                val r = ImageOps.rotateExpand(img.px, img.w, img.h, deg * Math.PI / 180)
+                val res = TileDetector().detect(r.px, r.w, r.h)
+                val got = res.tiles.map { if (it.fake) "F" else "" + "RYBK".getOrElse(it.color) { '?' } + it.number }.toMutableList()
+                val truth = File(f.path.removeSuffix(".png") + ".txt").readLines().filter { it.isNotBlank() }
+                    .map { it.trim().split(Regex("\\s+")).last() }
+                total += truth.size
+                for (x in truth) if (got.remove(x)) ok++
+            }
+        }
+        val acc = ok.toDouble() / total
+        println("tilted accuracy $ok/$total = $acc")
+        assertTrue(acc >= 0.85, "tilted accuracy $acc")
+    }
+
+    @Test
+    fun regionReaderReadsDetectedTiles() {
+        val f = File("../web/test/fixtures/p07.png")
+        val img = Png.decode(f.readBytes())
+        val det = TileDetector()
+        val r = det.detect(img.px, img.w, img.h)
+        var same = 0
+        for (t in r.tiles) {
+            val m = (t.w * 0.12).toInt()
+            val rr = det.readRegion(r.pixels, r.width, r.height, t.x - m, t.y - m, t.w + 2 * m, t.h + 2 * m)
+            if (rr.color == t.color && rr.number == t.number && rr.fake == t.fake) same++
+        }
+        assertTrue(same >= r.tiles.size - 1, "region $same/${r.tiles.size}")
+    }
+
+    @Test
+    fun aiResponseParsing() {
+        val tiles = AiParse.parseTiles("```json\n{\"tiles\":[{\"n\":7,\"c\":\"red\",\"box\":[100,200,300,260]},{\"fake\":true}]}\n```")
+        assertEquals(2, tiles.size)
+        assertEquals(Tile(0, 7), tiles[0].tile)
+        assertTrue(tiles[1].tile.fake)
+        assertEquals(0.2, tiles[0].box!![0], 1e-9)
     }
 }
 

@@ -83,3 +83,13 @@ GitHub Actions her push'ta:
 2. [Sideloadly](https://sideloadly.io) veya AltStore kurun, iPhone'u bilgisayara bağlayın.
 3. `PerUsta-unsigned.ipa` dosyasını Sideloadly'e sürükleyin, Apple ID'nizle imzalatıp kurun.
 4. Ayarlar → Genel → VPN ve Aygıt Yönetimi'nden geliştiriciye güvenin. (Ücretsiz Apple ID ile 7 günde bir yenileme gerekir.)
+
+## Yeni (ios-kmp): yatık ıstaka, elle kutu, yakınlaştırma, yapay zeka
+
+- **Yatık ıstaka:** algılayıcı önce ±15/30/45° kaba açı araması yapar, sonra ince düzeltir.
+- **Yan yatmış taş:** görüntü ±90° döndürülüp aynı rakam boyuyla yeniden taranır; ıstaka satırındaki yatık taşlar eklenir.
+- **Elle kutu:** fotoğrafa dokun → tam ekran düzenleyici. "✏️ Kutu çiz" ile taşın üstüne kutu çizilir, taş otomatik okunur;
+  emin olunamazsa seçim penceresi açılır. Kutuya dokunarak taş düzeltilir/silinir.
+- **Yakınlaştırma:** düzenleyicide iki parmakla yakınlaştır/kaydır; ↺/↻ 15° ve 90° döndürüp yeniden tara.
+- **Yapay zeka (isteğe bağlı):** Ayarlar > Taş tanıma: Telefon / Gemini / Claude / ChatGPT. API anahtarı ve model adı
+  girilir; fotoğraf seçilen servise gönderilir. Hata olursa telefonda taranır. Anahtarlar cihazda düz metin ayar olarak saklanır.

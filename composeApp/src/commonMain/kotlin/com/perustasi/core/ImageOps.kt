@@ -51,6 +51,53 @@ object ImageOps {
         return res
     }
 
+    /** Tuvali büyüterek döndürür (köşeler kesilmez); boş alan siyah. */
+    fun rotateExpand(px: IntArray, w: Int, h: Int, angle: Double): Raster {
+        val c = cos(angle)
+        val s = sin(angle)
+        val nw = max(1, (kotlin.math.abs(w * c) + kotlin.math.abs(h * s)).roundToInt())
+        val nh = max(1, (kotlin.math.abs(w * s) + kotlin.math.abs(h * c)).roundToInt())
+        val res = IntArray(nw * nh)
+        val cx = (w - 1) / 2.0
+        val cy = (h - 1) / 2.0
+        val ncx = (nw - 1) / 2.0
+        val ncy = (nh - 1) / 2.0
+        for (y in 0 until nh) for (x in 0 until nw) {
+            val dx = x - ncx
+            val dy = y - ncy
+            val sx = c * dx + s * dy + cx
+            val sy = -s * dx + c * dy + cy
+            res[y * nw + x] = if (sx < -0.5 || sy < -0.5 || sx > w - 0.5 || sy > h - 0.5) (0xFF shl 24) else sample(px, w, h, sx, sy)
+        }
+        return Raster(res, nw, nh)
+    }
+
+    /** Saat yönünde 90°: yeni boyut h x w. (x, y) -> (h-1-y, x) */
+    fun rot90cw(px: IntArray, w: Int, h: Int): Raster {
+        val out = IntArray(w * h)
+        for (y in 0 until h) for (x in 0 until w) out[x * h + (h - 1 - y)] = px[y * w + x]
+        return Raster(out, h, w)
+    }
+
+    /** Saat yönünün tersine 90°: yeni boyut h x w. (x, y) -> (y, w-1-x) */
+    fun rot90ccw(px: IntArray, w: Int, h: Int): Raster {
+        val out = IntArray(w * h)
+        for (y in 0 until h) for (x in 0 until w) out[(w - 1 - x) * h + y] = px[y * w + x]
+        return Raster(out, h, w)
+    }
+
+    /** Bölgeyi kırpıp yüksekliği targetH olacak şekilde ölçekler. */
+    fun cropScale(px: IntArray, w: Int, h: Int, x0: Int, y0: Int, cw: Int, ch: Int, targetH: Int): Raster {
+        val s = targetH.toDouble() / ch
+        val nw = max(1, (cw * s).roundToInt())
+        val nh = max(1, (ch * s).roundToInt())
+        val out = IntArray(nw * nh)
+        for (y in 0 until nh) for (x in 0 until nw) {
+            out[y * nw + x] = sample(px, w, h, x0 + (x + 0.5) / s - 0.5, y0 + (y + 0.5) / s - 0.5)
+        }
+        return Raster(out, nw, nh)
+    }
+
     fun sample(px: IntArray, w: Int, h: Int, xIn: Double, yIn: Double): Int {
         val x = xIn.coerceIn(0.0, (w - 1).toDouble())
         val y = yIn.coerceIn(0.0, (h - 1).toDouble())
