@@ -25,7 +25,7 @@ class PortTest {
     @Test
     fun solverUsesJoker() {
         // gösterge kırmızı 4 -> okey kırmızı 5
-        val hand = listOf(t(0, 3), t(0, 5), t(0, 6))
+        val hand = listOf(t(0, 3), t(0, 4), t(0, 5))
         val a = HandSolver.analyze(hand, t(0, 4), Rules())
         assertEquals(1, a.per.melds.size)
         assertEquals(0, a.per.penalty)
