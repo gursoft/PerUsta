@@ -1,1 +1,0 @@
-# Varsayılan kurallar yeterli

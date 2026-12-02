@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "PerUstasi"
-include(":app")
+rootProject.name = "PerUsta"
+include(":composeApp")

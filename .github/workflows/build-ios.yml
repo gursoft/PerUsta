@@ -1,0 +1,43 @@
+name: Build iOS IPA (unsigned)
+
+on:
+  push:
+    branches: [ "main", "master", "ios-kmp" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-java@v4
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+        cache: gradle
+    - name: Xcode 16.4
+      run: sudo xcode-select -s /Applications/Xcode_16.4.app
+    - name: Kotlin framework derle
+      run: |
+        chmod +x gradlew
+        ./gradlew :composeApp:linkReleaseFrameworkIosArm64 --stacktrace
+    - name: Xcode projesi oluştur
+      run: |
+        brew install xcodegen
+        cd iosApp && xcodegen generate
+    - name: Uygulamayı derle (imzasız)
+      run: |
+        cd iosApp
+        xcodebuild -project PerUsta.xcodeproj -scheme PerUsta -configuration Release \
+          -sdk iphoneos -destination 'generic/platform=iOS' \
+          -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+          build
+    - name: IPA paketle
+      run: |
+        mkdir -p ipa/Payload
+        cp -R iosApp/build/Build/Products/Release-iphoneos/PerUsta.app ipa/Payload/
+        cd ipa && zip -qry ../PerUsta-unsigned.ipa Payload
+    - uses: actions/upload-artifact@v4
+      with:
+        name: PerUsta-ipa
+        path: PerUsta-unsigned.ipa

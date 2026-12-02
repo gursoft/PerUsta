@@ -65,3 +65,21 @@ hem 64 bit (arm64-v8a) cihazlarda çalışır. `targetSdk 34` = Android 14, `min
 
 `test-tools/real/pNN.txt` dosyaları 14 gerçek ıstaka fotoğrafının doğru cevaplarıdır (fotoğraflar
 pNN.png olarak aynı klasöre konup `Cmp.java` ile ölçülür). Son ölçüm: 290 taşın %94'ü doğru.
+
+## Çoklu platform (Compose Multiplatform) — `ios-kmp` dalı
+
+Tek Kotlin kod tabanı hem Android APK hem iOS IPA üretir (`composeApp/`):
+
+- `commonMain`: çözücü, algılayıcı (yapay zeka yok), rakam şablonları, Compose arayüzü
+- `androidMain` / `iosMain`: fotoğraf çözme, kamera/galeri, bitmap dönüşümü
+- `iosApp/`: XcodeGen ile Xcode projesi (`project.yml`), SwiftUI sarmalayıcı
+
+GitHub Actions her push'ta:
+- **Build Android APK** → artifact `PerUsta-apk`
+- **Build iOS IPA (unsigned)** → artifact `PerUsta-ipa` (imzasız `PerUsta-unsigned.ipa`)
+
+### iPhone'a kurulum (imzasız IPA)
+1. Actions → ilgili çalıştırma → `PerUsta-ipa` artifact'ını indirip zip'ten çıkarın.
+2. [Sideloadly](https://sideloadly.io) veya AltStore kurun, iPhone'u bilgisayara bağlayın.
+3. `PerUsta-unsigned.ipa` dosyasını Sideloadly'e sürükleyin, Apple ID'nizle imzalatıp kurun.
+4. Ayarlar → Genel → VPN ve Aygıt Yönetimi'nden geliştiriciye güvenin. (Ücretsiz Apple ID ile 7 günde bir yenileme gerekir.)
