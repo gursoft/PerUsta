@@ -18,6 +18,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -70,7 +77,10 @@ import kotlinx.coroutines.withContext
 import kotlin.math.max
 
 private val PRIMARY = Color(0xFF0F5A4A)
-private val BG = Color(0xFFF4F1E8)
+private val PRIMARY_DARK = Color(0xFF0B4A3D)
+private val PRIMARY_LIGHT = Color(0xFF14705D)
+private val GOLD = Color(0xFFE8B04A)
+private val BG = Color(0xFFF1EEE5)
 private val TEXT = Color(0xFF1F2A27)
 private val MUTED = Color(0xFF6B7773)
 private val OK = Color(0xFF1B7A3D)
@@ -158,48 +168,79 @@ fun App() {
         }
 
         Column(
-            Modifier.fillMaxSize().background(BG).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            Modifier.fillMaxSize().background(BG).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(Modifier.fillMaxWidth().background(PRIMARY, RoundedCornerShape(12.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Per Ustası", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                TextButton(onClick = { showSettings = true }) { Text("Ayarlar", color = Color.White) }
+            Row(
+                Modifier.fillMaxWidth().shadow(6.dp, RoundedCornerShape(22.dp)).clip(RoundedCornerShape(22.dp))
+                    .background(Brush.verticalGradient(listOf(PRIMARY_LIGHT, PRIMARY_DARK))).padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Logo(56.dp)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Per Ustası", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("101 Okey ıstaka çözümleyici", color = Color(0xB3FFFFFF), fontSize = 13.sp)
+                }
+                Box(
+                    Modifier.size(42.dp).clip(CircleShape).background(Color(0x26FFFFFF)).clickable { showSettings = true },
+                    contentAlignment = Alignment.Center
+                ) { Text("⚙", color = Color.White, fontSize = 20.sp) }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { picker.camera() }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Fotoğraf çek") }
-                Button(onClick = { picker.gallery() }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Galeriden seç") }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ActionButton("📷", "Fotoğraf çek", primary = true, enabled = !busy, modifier = Modifier.weight(1f)) { picker.camera() }
+                ActionButton("🖼", "Galeriden seç", primary = false, enabled = !busy, modifier = Modifier.weight(1f)) { picker.gallery() }
+            }
+
+            if (overlay == null && hand.isEmpty() && !busy) {
+                Panel {
+                    Text("Nasıl kullanılır?", fontWeight = FontWeight.Bold, color = TEXT, fontSize = 16.sp)
+                    Step(1, "Masadaki gösterge taşını seçin")
+                    Step(2, "Istakanızın fotoğrafını çekin veya galeriden seçin")
+                    Step(3, "Perler, çiftler ve cezalar otomatik hesaplanır")
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (busy) Box(Modifier.size(10.dp).clip(CircleShape).background(GOLD))
+                    if (busy) Spacer(Modifier.width(8.dp))
+                    Text(status, color = MUTED, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                }
             }
             if (source != null) {
-                OutlinedButton(onClick = { source?.let { val r = rotate90(it); source = r; scan(r) } }, enabled = !busy) { Text("Fotoğrafı 90° döndür ve yeniden tara") }
+                OutlinedButton(onClick = { source?.let { val r = rotate90(it); source = r; scan(r) } }, enabled = !busy, shape = RoundedCornerShape(12.dp)) { Text("↻  Döndür ve yeniden tara") }
             }
-            Text(status, color = MUTED, fontSize = 14.sp)
 
             overlay?.let { PhotoOverlay(it) }
 
-            Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Gösterge taşı", fontWeight = FontWeight.Bold, color = TEXT)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    indicator?.let { TileChip(it, small = true) }
+            Panel {
+                SectionTitle("Gösterge taşı")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (indicator != null) TileChip(indicator!!)
                     Text(
-                        indicator?.let { "Okey (joker): " + okeyOf(it) } ?: "Okey: seçilmedi. Masadaki gösterge taşını seçin.",
+                        indicator?.let { "Okey (joker): " + okeyOf(it) } ?: "Seçilmedi. Masadaki gösterge taşını seçin.",
                         color = TEXT, fontSize = 14.sp, modifier = Modifier.weight(1f)
                     )
-                    OutlinedButton(onClick = { pickerFor = PickerTarget.Indicator }) { Text("Seç") }
+                    Button(
+                        onClick = { pickerFor = PickerTarget.Indicator }, shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PRIMARY)
+                    ) { Text(if (indicator == null) "Seç" else "Değiştir") }
                 }
             }
 
             val okey = indicator?.let { okeyOf(it) }
-            Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Istakadaki taşlar (${hand.size})", fontWeight = FontWeight.Bold, color = TEXT)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Panel {
+                SectionTitle("Istakadaki taşlar (${hand.size})")
+                if (hand.isEmpty()) Text("Henüz taş yok. Fotoğraf tarayın ya da elle ekleyin.", color = MUTED, fontSize = 14.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (ht in hand.toList()) {
                         val joker = okey != null && !ht.tile.fake && ht.tile.color == okey.color && ht.tile.number == okey.number
                         TileChip(ht.tile, joker = joker, uncertain = ht.uncertain, onClick = { pickerFor = PickerTarget.Edit(ht) })
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { pickerFor = PickerTarget.Add }) { Text("Taş ekle") }
-                    OutlinedButton(onClick = { hand.clear() }) { Text("Temizle") }
+                    OutlinedButton(onClick = { pickerFor = PickerTarget.Add }, shape = RoundedCornerShape(12.dp)) { Text("＋ Taş ekle") }
+                    OutlinedButton(onClick = { hand.clear() }, shape = RoundedCornerShape(12.dp)) { Text("Temizle") }
                 }
             }
 
@@ -248,7 +289,7 @@ private sealed class PickerTarget {
 @Composable
 private fun PhotoOverlay(ov: Overlay) {
     val measurer = rememberTextMeasurer()
-    Canvas(Modifier.fillMaxWidth().aspectRatio(ov.w.toFloat() / ov.h).background(Color.Black, RoundedCornerShape(8.dp))) {
+    Canvas(Modifier.fillMaxWidth().aspectRatio(ov.w.toFloat() / ov.h).shadow(4.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(Color.Black)) {
         val sc = size.width / ov.w
         drawImage(ov.image, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
         val stroke = max(3f, ov.w / 260f) * sc
@@ -278,44 +319,118 @@ private fun PhotoOverlay(ov: Overlay) {
 
 @Composable
 private fun TileChip(tile: Tile, small: Boolean = false, joker: Boolean = false, uncertain: Boolean = false, onClick: (() -> Unit)? = null) {
-    val w = if (small) 30.dp else 40.dp
-    val h = if (small) 40.dp else 52.dp
+    val w = if (small) 32.dp else 44.dp
+    val h = if (small) 44.dp else 60.dp
     val valid = tile.fake || (tile.color in 0..3 && tile.number in 1..13)
-    val border = when {
+    val shape = RoundedCornerShape(if (small) 6.dp else 8.dp)
+    val ringColor = when {
         uncertain -> WARN
-        joker -> PRIMARY
-        else -> Color(0xFFBDB7A5)
+        joker -> GOLD
+        else -> Color(0xFFD3CAA8)
     }
-    var m = Modifier.size(w, h).background(Color(0xFFFBF6E6), RoundedCornerShape(6.dp))
-        .border(if (uncertain || joker) 3.dp else 1.dp, border, RoundedCornerShape(6.dp))
+    var m = Modifier.size(w, h).shadow(if (small) 1.dp else 3.dp, shape)
+        .background(Brush.verticalGradient(listOf(Color(0xFFFFFBEF), Color(0xFFF3EAD0))), shape)
+        .border(if (uncertain || joker) 2.5.dp else 1.dp, ringColor, shape)
     if (onClick != null) m = m.clickable { onClick() }
     Box(m, contentAlignment = Alignment.Center) {
-        val label = if (tile.fake) "★" else if (valid) tile.number.toString() else if (tile.number >= 1) tile.number.toString() else "?"
+        val label = if (tile.fake) "★" else if (tile.number >= 1) tile.number.toString() else "?"
         val col = if (tile.fake) FAKE_COLOR else if (valid) INK[tile.color] else MUTED
-        Text(label, color = col, fontWeight = FontWeight.Bold, fontSize = if (small) 15.sp else 19.sp)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label, color = col, fontWeight = FontWeight.ExtraBold, fontSize = if (small) 15.sp else 20.sp)
+            if (valid && !tile.fake) Box(Modifier.size(if (small) 5.dp else 7.dp).border(1.5.dp, col, CircleShape))
+        }
+    }
+}
+
+@Composable
+private fun Logo(size: Dp) {
+    Canvas(Modifier.size(size)) {
+        val s = this.size.width / 108f
+        drawRoundRect(Brush.verticalGradient(listOf(Color(0xFF14705D), Color(0xFF0B4A3D))), size = this.size, cornerRadius = CornerRadius(24 * s))
+        val inks = listOf(Color(0xFFC62828), Color(0xFF1E4FA8), Color(0xFF222222))
+        val xs = listOf(24f, 45.5f, 67f)
+        for (i in 0..2) {
+            val x = xs[i]
+            drawRoundRect(Color(0xFFF6EFD9), Offset(x * s, 36 * s), Size(19 * s, 30 * s), CornerRadius(3 * s))
+            drawRoundRect(Color(0xFFC9BE9A), Offset(x * s, 36 * s), Size(19 * s, 30 * s), CornerRadius(3 * s), style = Stroke(0.6f * s))
+            val sw = 2.6f * s
+            drawLine(inks[i], Offset((x + 5.5f) * s, 43.5f * s), Offset((x + 13.5f) * s, 43.5f * s), sw, StrokeCap.Round)
+            drawLine(inks[i], Offset((x + 13.5f) * s, 43.5f * s), Offset((x + 8.5f) * s, 53.5f * s), sw, StrokeCap.Round)
+            drawCircle(inks[i], 1.5f * s, Offset((x + 9.5f) * s, 58 * s), style = Stroke(0.9f * s))
+        }
+        drawRoundRect(Color(0xFF8A5A33), Offset(16 * s, 62 * s), Size(76 * s, 11 * s), CornerRadius(3.5f * s))
+        drawRoundRect(Color(0xFFB07A45), Offset(16 * s, 62 * s), Size(76 * s, 4 * s), CornerRadius(2 * s))
+    }
+}
+
+@Composable
+private fun ActionButton(icon: String, label: String, primary: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    val bg = if (primary) Brush.verticalGradient(listOf(Color(0xFFF2C063), GOLD)) else Brush.verticalGradient(listOf(Color.White, Color.White))
+    Row(
+        modifier.height(64.dp).shadow(if (enabled) 4.dp else 0.dp, shape).clip(shape).background(bg)
+            .then(if (primary) Modifier else Modifier.border(1.5.dp, PRIMARY.copy(alpha = 0.25f), shape))
+            .clickable(enabled = enabled) { onClick() },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
+    ) {
+        Text(icon, fontSize = 22.sp)
+        Spacer(Modifier.width(8.dp))
+        Text(label, color = if (enabled) PRIMARY_DARK else MUTED, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+    }
+}
+
+@Composable
+private fun Panel(content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().shadow(3.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).background(Color.White).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) { content() }
+}
+
+@Composable
+private fun SectionTitle(text: String, color: Color = PRIMARY) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(4.dp).height(18.dp).clip(RoundedCornerShape(2.dp)).background(GOLD))
+        Spacer(Modifier.width(8.dp))
+        Text(text, fontWeight = FontWeight.Bold, color = color, fontSize = 17.sp)
+    }
+}
+
+@Composable
+private fun Step(n: Int, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(28.dp).clip(CircleShape).background(PRIMARY), contentAlignment = Alignment.Center) {
+            Text(n.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(text, color = TEXT, fontSize = 14.sp)
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CellRow(cells: List<Cell>) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    FlowRow(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFFEFF4F1)).padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
         for (c in cells) TileChip(c.toTile(), small = true, joker = c.joker)
     }
 }
 
 @Composable
 private fun Kv(k: String, v: String, color: Color = TEXT) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Text(k, color = MUTED, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
         Text(v, color = color, fontWeight = FontWeight.Bold, fontSize = 14.sp)
     }
 }
 
 @Composable
 private fun Card(title: String, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, fontWeight = FontWeight.Bold, color = PRIMARY, fontSize = 17.sp)
+    Panel {
+        SectionTitle(title)
         content()
     }
 }
@@ -323,9 +438,24 @@ private fun Card(title: String, content: @Composable () -> Unit) {
 @Composable
 private fun Banner(msg: String, warn: Boolean) {
     Text(
-        msg, color = if (warn) WARN else Color.White, fontWeight = FontWeight.Bold,
-        modifier = Modifier.fillMaxWidth().background(if (warn) Color(0xFFFFF1E0) else PRIMARY, RoundedCornerShape(10.dp)).padding(12.dp)
+        msg, color = if (warn) WARN else Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (warn) Color(0xFFFFF1E0) else PRIMARY).padding(14.dp)
     )
+}
+
+@Composable
+private fun StatCard(label: String, value: Int, best: Boolean, modifier: Modifier) {
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        modifier.shadow(4.dp, shape).clip(shape)
+            .background(if (best) Brush.verticalGradient(listOf(PRIMARY_LIGHT, PRIMARY_DARK)) else Brush.verticalGradient(listOf(Color.White, Color.White)))
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(label, color = if (best) Color(0xCCFFFFFF) else MUTED, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text(value.toString(), color = if (best) Color.White else TEXT, fontWeight = FontWeight.ExtraBold, fontSize = 38.sp)
+        Text(if (best) "EN DÜŞÜK CEZA" else "ceza", color = if (best) GOLD else MUTED, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+    }
 }
 
 @Composable
@@ -337,7 +467,10 @@ private fun Results(tiles: List<Tile>, indicator: Tile?, rules: Rules) {
     for (w in a.warnings) Banner(w, true)
     val perPen = a.per.penalty
     val pairPen = a.pairs.penaltyFinal
-    Banner("En düşük ceza: ${if (perPen <= pairPen) "PER" else "ÇİFT"}  (Per: $perPen  •  Çift: $pairPen)", false)
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        StatCard("PER", perPen, perPen <= pairPen, Modifier.weight(1f))
+        StatCard("ÇİFT (×${rules.pairMultiplier})", pairPen, pairPen < perPen, Modifier.weight(1f))
+    }
     PerCard(a.per, a.perMaxOpen, rules)
     PairCard(a.pairs, rules)
     Text("Not: Joker (okey) elde kalırsa ${rules.jokerPenalty} ceza yazılır. Kuralları Ayarlar'dan değiştirebilirsiniz.", color = MUTED, fontSize = 12.sp)
