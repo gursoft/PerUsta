@@ -67,7 +67,7 @@ jobs:
         <key>teamID</key><string>$TEAM_ID</string>
         <key>signingStyle</key><string>manual</string>
         <key>signingCertificate</key><string>Apple Distribution</string>
-        <key>provisioningProfiles</key><dict><key>com.perustasi.app</key><string>$PROFILE_NAME</string></dict>
+        <key>provisioningProfiles</key><dict><key>com.gursoft.perustasi</key><string>$PROFILE_NAME</string></dict>
         </dict></plist>
         PL
         xcodebuild -exportArchive -archivePath build/PerUsta.xcarchive -exportPath build/export -exportOptionsPlist build/export.plist
