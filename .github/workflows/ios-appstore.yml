@@ -79,7 +79,14 @@ jobs:
         KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
       run: |
         mkdir -p ~/.appstoreconnect/private_keys
-        echo "$KEY_P8_BASE64" | base64 --decode > ~/.appstoreconnect/private_keys/AuthKey_$KEY_ID.p8
+        F=~/.appstoreconnect/private_keys/AuthKey_$KEY_ID.p8
+        if printf '%s' "$KEY_P8_BASE64" | grep -q "BEGIN PRIVATE KEY"; then
+          printf '%s\n' "$KEY_P8_BASE64" > "$F"
+        else
+          printf '%s' "$KEY_P8_BASE64" | tr -d ' \r\n' | base64 --decode > "$F"
+        fi
+        head -1 "$F" | sed 's/^\(.\{12\}\).*/ilk satir: \1.../'
+        openssl pkcs8 -nocrypt -in "$F" -noout && echo "p8 anahtar gecerli"
         xcrun altool --upload-app -f iosApp/build/export/PerUsta.ipa -t ios --apiKey "$KEY_ID" --apiIssuer "$ISSUER_ID"
 
     - uses: actions/upload-artifact@v4
