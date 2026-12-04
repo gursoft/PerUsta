@@ -25,4 +25,5 @@ targets:
         FRAMEWORK_SEARCH_PATHS: "$(SRCROOT)/../composeApp/build/bin/iosArm64/releaseFramework"
         OTHER_LDFLAGS: "$(inherited) -framework ComposeApp"
         ENABLE_BITCODE: NO
-        TARGETED_DEVICE_FAMILY: "1,2"
+        TARGETED_DEVICE_FAMILY: "1"
+        CURRENT_PROJECT_VERSION: "1"
