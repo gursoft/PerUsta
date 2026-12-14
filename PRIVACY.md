@@ -5,7 +5,7 @@ Son güncelleme: 14 Aralık 2026
 Per Ustası ("Uygulama"), 101 Okey ıstaka fotoğraflarını cihaz üzerinde işleyerek per ve çift hesabı yapar.
 
 ## Fotoğraflar
-Kamera ve fotoğraf kitaplığı yalnızca sizin çektiğiniz veya seçtiğiniz ıstaka fotoğrafını okumak için kullanılır. Fotoğraf cihazınızda işlenir; sunucularımıza gönderilmez. İsteğe bağlı yapay zeka tanıma özelliğini kendi API anahtarınızla açarsanız, o fotoğraf yalnızca sizin seçtiğiniz sağlayıcıya (Google, Anthropic veya OpenAI) gönderilir; bu özellik varsayılan olarak kapalıdır.
+Kamera ve fotoğraf kitaplığı yalnızca sizin çektiğiniz veya seçtiğiniz ıstaka fotoğrafını okumak için kullanılır. Fotoğraf cihazınızda işlenir; sunucularımıza gönderilmez.
 
 ## Reklamlar (ücretsiz sürüm)
 Ücretsiz sürümde analiz öncesinde Google AdMob ödüllü reklamı gösterilir. AdMob; reklam kimliği (IDFA, izin verirseniz), cihaz ve kullanım bilgileri ile yaklaşık konumu (IP adresinden) reklam sunmak, ölçmek ve dolandırıcılığı önlemek için toplayabilir. İlk reklam isteğinde Google'ın izin formu (UMP) ve Apple'ın izleme izni penceresi gösterilir; izin vermezseniz reklamlar kişiselleştirilmez. Pro üyelikte reklam yoktur. Ayrıntılar: https://policies.google.com/technologies/ads

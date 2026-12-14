@@ -91,5 +91,4 @@ GitHub Actions her push'ta:
 - **Elle kutu:** fotoğrafa dokun → tam ekran düzenleyici. "✏️ Kutu çiz" ile taşın üstüne kutu çizilir, taş otomatik okunur;
   emin olunamazsa seçim penceresi açılır. Kutuya dokunarak taş düzeltilir/silinir.
 - **Yakınlaştırma:** düzenleyicide iki parmakla yakınlaştır/kaydır; ↺/↻ 15° ve 90° döndürüp yeniden tara.
-- **Yapay zeka (isteğe bağlı):** Ayarlar > Taş tanıma: Telefon / Gemini / Claude / ChatGPT. API anahtarı ve model adı
-  girilir; fotoğraf seçilen servise gönderilir. Hata olursa telefonda taranır. Anahtarlar cihazda düz metin ayar olarak saklanır.
+- **Yapay zeka:** kaldırıldı; tanıma tamamen cihazda yapılır.
