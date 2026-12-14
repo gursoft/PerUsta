@@ -111,7 +111,6 @@ internal val INK = listOf(Color(0xFFC62828), Color(0xFFE08E0B), Color(0xFF1E4FA8
 internal val BOX = listOf(Color(0xFFE53935), Color(0xFFFFB300), Color(0xFF1E6FE0), Color(0xFF111111))
 internal val FAKE_COLOR = Color(0xFF8E24AA)
 private const val MAX_PHOTO_SIDE = 1600
-private const val AI_SIDE = 1400
 
 /** Fotoğraf (overlay) koordinatlarında taş kutusu. */
 private class TileBox(val x: Float, val y: Float, val w: Float, val h: Float) {
@@ -156,7 +155,6 @@ fun App() {
         val table = remember { mutableStateListOf<Tile>() }
         var indicator by remember { mutableStateOf<Tile?>(null) }
         var rules by remember { mutableStateOf(SettingsStore.loadRules()) }
-        var ai by remember { mutableStateOf(SettingsStore.loadAi()) }
         var original by remember { mutableStateOf<DecodedImage?>(null) }
         var rotDeg by remember { mutableStateOf(0) }
         var source by remember { mutableStateOf<DecodedImage?>(null) }
@@ -208,29 +206,10 @@ fun App() {
 
         fun scan(img: DecodedImage) {
             busy = true
-            val settings = ai
-            val useAi = settings.aiReady
-            status = if (useAi) "${settings.engine.label} ile taşlar tanınıyor…" else "Taşlar taranıyor…"
+            status = "Taşlar taranıyor…"
             scope.launch {
                 delay(30)
-                if (!useAi) { phoneScan(img, ""); return@launch }
-                try {
-                    val ds = withContext(Dispatchers.Default) { ImageOps.downscale(img.px, img.w, img.h, AI_SIDE) }
-                    val jpeg = withContext(Dispatchers.Default) { encodeJpeg(ds.px, ds.w, ds.h, 85) }
-                    val tiles = AiVision.detect(settings, jpeg)
-                    val bmp = withContext(Dispatchers.Default) { argbToImageBitmap(ds.px, ds.w, ds.h) }
-                    overlay = Overlay(ds.px, bmp, ds.w, ds.h)
-                    hand.clear()
-                    for (t in tiles) {
-                        val b = t.box?.let { TileBox((it[0] * ds.w).toFloat(), (it[1] * ds.h).toFloat(), ((it[2] - it[0]) * ds.w).toFloat(), ((it[3] - it[1]) * ds.h).toFloat()) }
-                        hand.add(HandTile(t.tile, !t.tile.isValid, b))
-                    }
-                    status = if (hand.isEmpty()) "${settings.engine.label} taş bulamadı. Fotoğrafa dokunup taşları elle kutulayın."
-                    else "${settings.engine.label}: ${hand.size} taş bulundu. Yanlış olanı fotoğrafta kutusuna dokunarak düzeltin."
-                    busy = false
-                } catch (e: Throwable) {
-                    phoneScan(img, "${settings.engine.label} hatası: ${e.message}\nTelefonla tarandı: ")
-                }
+                phoneScan(img, "")
             }
         }
 
@@ -589,11 +568,9 @@ fun App() {
                 }
             )
         }
-        if (showSettings) SettingsDialog(rules, ai, { showSettings = false }) { r, a ->
+        if (showSettings) SettingsDialog(rules, { showSettings = false }) { r ->
             rules = r
-            ai = a
             SettingsStore.saveRules(r)
-            SettingsStore.saveAi(a)
             showSettings = false
         }
     }
@@ -1049,61 +1026,16 @@ private fun TilePickerDialog(title: String, initial: Tile?, allowFake: Boolean, 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SettingsDialog(rules: Rules, ai: AiSettings, onDismiss: () -> Unit, onSave: (Rules, AiSettings) -> Unit) {
+private fun SettingsDialog(rules: Rules, onDismiss: () -> Unit, onSave: (Rules) -> Unit) {
     var joker by remember { mutableStateOf(rules.jokerPenalty.toString()) }
     var open by remember { mutableStateOf(rules.openPoints.toString()) }
     var pairs by remember { mutableStateOf(rules.openPairs.toString()) }
     var mult by remember { mutableStateOf(rules.pairMultiplier.toString()) }
-    var engine by remember { mutableStateOf(ai.engine) }
-    var gKey by remember { mutableStateOf(ai.geminiKey) }
-    var gModel by remember { mutableStateOf(ai.geminiModel) }
-    var cKey by remember { mutableStateOf(ai.claudeKey) }
-    var cModel by remember { mutableStateOf(ai.claudeModel) }
-    var oKey by remember { mutableStateOf(ai.openaiKey) }
-    var oModel by remember { mutableStateOf(ai.openaiModel) }
-    var showKeys by remember { mutableStateOf(false) }
-    val vt = if (showKeys) VisualTransformation.None else PasswordVisualTransformation()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Ayarlar") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Taş tanıma", fontWeight = FontWeight.Bold, color = PRIMARY)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (e in Engine.entries) {
-                        Text(
-                            e.label, color = if (engine == e) Color.White else TEXT, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(if (engine == e) PRIMARY else Color(0xFFE6E2D3))
-                                .clickable { engine = e }.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-                Text(
-                    when (engine) {
-                        Engine.PHONE -> "Fotoğraf telefonda işlenir, internet gerekmez."
-                        else -> "Fotoğraf ${engine.label} servisine gönderilir (internet ve API anahtarı gerekir, ücretlendirilebilir). Hata olursa telefonla taranır."
-                    },
-                    color = MUTED, fontSize = 12.sp
-                )
-                when (engine) {
-                    Engine.PHONE -> {}
-                    Engine.GEMINI -> {
-                        OutlinedTextField(gKey, { gKey = it }, label = { Text("Gemini API anahtarı") }, singleLine = true, visualTransformation = vt)
-                        OutlinedTextField(gModel, { gModel = it }, label = { Text("Gemini modeli") }, singleLine = true)
-                    }
-                    Engine.CLAUDE -> {
-                        OutlinedTextField(cKey, { cKey = it }, label = { Text("Claude API anahtarı") }, singleLine = true, visualTransformation = vt)
-                        OutlinedTextField(cModel, { cModel = it }, label = { Text("Claude modeli") }, singleLine = true)
-                    }
-                    Engine.OPENAI -> {
-                        OutlinedTextField(oKey, { oKey = it }, label = { Text("OpenAI (ChatGPT) API anahtarı") }, singleLine = true, visualTransformation = vt)
-                        OutlinedTextField(oModel, { oModel = it }, label = { Text("OpenAI modeli") }, singleLine = true)
-                    }
-                }
-                if (engine != Engine.PHONE) {
-                    TextButton(onClick = { showKeys = !showKeys }) { Text(if (showKeys) "Anahtarı gizle" else "Anahtarı göster") }
-                }
-                Spacer(Modifier.height(4.dp))
                 Text("Kurallar", fontWeight = FontWeight.Bold, color = PRIMARY)
                 OutlinedTextField(joker, { joker = it }, label = { Text("Elde kalan joker cezası") }, singleLine = true)
                 OutlinedTextField(open, { open = it }, label = { Text("El açma puanı") }, singleLine = true)
@@ -1120,14 +1052,7 @@ private fun SettingsDialog(rules: Rules, ai: AiSettings, onDismiss: () -> Unit, 
                     pairs.toIntOrNull()?.takeIf { it >= 0 } ?: d.openPairs,
                     max(1, mult.toIntOrNull() ?: d.pairMultiplier)
                 )
-                val da = AiSettings()
-                val a = AiSettings(
-                    engine,
-                    gKey.trim(), gModel.trim().ifEmpty { da.geminiModel },
-                    cKey.trim(), cModel.trim().ifEmpty { da.claudeModel },
-                    oKey.trim(), oModel.trim().ifEmpty { da.openaiModel }
-                )
-                onSave(r, a)
+                onSave(r)
             }) { Text("Kaydet") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("İptal") } }
