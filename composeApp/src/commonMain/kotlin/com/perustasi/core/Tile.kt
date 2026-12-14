@@ -9,7 +9,7 @@ data class Tile(val color: Int, val number: Int, val fake: Boolean = false) {
 
     override fun toString(): String = if (fake) "Sahte Okey" else COLOR_NAMES[color] + " " + number
 
-    fun key(): String = if (fake) "F" else "" + COLOR_LETTERS[color] + number
+    fun key(): String = if (fake) "F" else "" + COLOR_LETTERS.getOrElse(color) { '?' } + number
 
     companion object {
         const val RED = 0

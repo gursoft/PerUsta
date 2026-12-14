@@ -24,6 +24,15 @@ expect object Prefs {
     fun put(key: String, value: String)
 }
 
+/** Şu anki zaman (ms, 1970'ten beri). */
+expect fun nowMillis(): Long
+
+/** "gg.aa.yyyy ss:dd" biçiminde yerel zaman. */
+expect fun formatTime(ms: Long): String
+
+/** JPEG görseli sistem paylaşım penceresiyle paylaşır (WhatsApp vb.). */
+expect fun shareJpeg(bytes: ByteArray)
+
 class ImagePicker(val camera: () -> Unit, val gallery: () -> Unit)
 
 @Composable

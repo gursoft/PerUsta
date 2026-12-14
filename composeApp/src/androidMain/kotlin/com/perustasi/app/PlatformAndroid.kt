@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
@@ -87,8 +88,10 @@ actual suspend fun httpPost(url: String, headers: Map<String, String>, body: Str
 
 actual object Prefs {
     private var sp: SharedPreferences? = null
+    internal var ctx: Context? = null
 
     fun init(ctx: Context) {
+        this.ctx = ctx.applicationContext
         sp = ctx.applicationContext.getSharedPreferences("perusta", Context.MODE_PRIVATE)
     }
 
@@ -96,6 +99,29 @@ actual object Prefs {
 
     actual fun put(key: String, value: String) {
         sp?.edit()?.putString(key, value)?.apply()
+    }
+}
+
+actual fun nowMillis(): Long = System.currentTimeMillis()
+
+actual fun formatTime(ms: Long): String =
+    java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ms))
+
+actual fun shareJpeg(bytes: ByteArray) {
+    val ctx = Prefs.ctx ?: return
+    try {
+        val dir = File(ctx.cacheDir, "images").apply { mkdirs() }
+        val f = File(dir, "share.jpg")
+        f.writeBytes(bytes)
+        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", f)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "image/jpeg"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        ctx.startActivity(Intent.createChooser(send, "Paylaş").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (e: Exception) {
+        // paylaşım uygulaması yok
     }
 }
 

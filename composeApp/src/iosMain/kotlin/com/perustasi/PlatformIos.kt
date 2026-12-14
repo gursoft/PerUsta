@@ -37,6 +37,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import platform.Foundation.*
+import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
 import platform.UIKit.UIGraphicsBeginImageContextWithOptions
 import platform.UIKit.UIGraphicsEndImageContext
@@ -164,6 +165,20 @@ actual object Prefs {
     actual fun put(key: String, value: String) {
         NSUserDefaults.standardUserDefaults.setObject(value, forKey = key)
     }
+}
+
+actual fun nowMillis(): Long = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
+
+actual fun formatTime(ms: Long): String {
+    val f = NSDateFormatter()
+    f.dateFormat = "dd.MM.yyyy HH:mm"
+    return f.stringFromDate(NSDate.dateWithTimeIntervalSince1970(ms / 1000.0))
+}
+
+actual fun shareJpeg(bytes: ByteArray) {
+    val img = UIImage.imageWithData(bytes.toNSData()) ?: return
+    val vc = UIActivityViewController(activityItems = listOf(img), applicationActivities = null)
+    topViewController()?.presentViewController(vc, true, null)
 }
 
 private class PickerDelegate(val onImage: (ByteArray) -> Unit) : NSObject(),

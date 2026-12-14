@@ -1,9 +1,11 @@
 import SwiftUI
 import ComposeApp
 
+let bridge = NativeBridgeImpl()
+
 struct ComposeView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
-        MainViewControllerKt.MainViewController()
+        MainViewControllerKt.MainViewController(bridge: bridge)
     }
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
 }
