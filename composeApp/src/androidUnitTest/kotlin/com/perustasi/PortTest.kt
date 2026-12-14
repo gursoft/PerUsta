@@ -29,7 +29,7 @@ class PortTest {
         // gösterge kırmızı 4 -> okey kırmızı 5; ters taş okey sayılır ve K3-K4 ile per kurar
         val hand = listOf(t(0, 3), t(0, 4), Tile.faceDown())
         val a = HandSolver.analyze(hand, t(0, 4), Rules())
-        assertEquals(1, a.jokers)
+        assertEquals(1, a.jokerCount)
         assertEquals(1, a.per.melds.size)
         assertEquals(0, a.per.penalty)
         // gösterge yokken çökmemeli
