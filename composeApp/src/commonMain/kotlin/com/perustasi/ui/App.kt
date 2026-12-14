@@ -450,7 +450,7 @@ fun App() {
                         requirePro {
                             val an = analysis
                             if (an == null) status = "Paylaşmak için önce bir ıstaka tarayın."
-                            else try { shareJpeg(renderResultImage(an, rules, measurer)) } catch (e: Throwable) { status = "Paylaşım hazırlanamadı: ${e.message}" }
+                            else try { shareJpeg(renderResultImage(an, rules, measurer, pairMode = tab == 1)) } catch (e: Throwable) { status = "Paylaşım hazırlanamadı: ${e.message}" }
                         }
                     }
                 }

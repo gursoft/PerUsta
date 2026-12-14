@@ -483,7 +483,7 @@ private fun DrawScope.text(m: TextMeasurer, s: String, x: Float, y: Float, size:
 }
 
 /** Sonucu 1080 genişliğinde JPEG görsele çizer. */
-fun renderResultImage(a: Analysis, rules: Rules, measurer: TextMeasurer): ByteArray {
+fun renderResultImage(a: Analysis, rules: Rules, measurer: TextMeasurer, pairMode: Boolean = false): ByteArray {
     val width = 1080
     val tw = 66f
     val th = 90f
@@ -491,8 +491,13 @@ fun renderResultImage(a: Analysis, rules: Rules, measurer: TextMeasurer): ByteAr
     val perRow = 13
     val per = a.per
     val meldH = th + 26f
-    val leftRows = if (per.leftover.isEmpty()) 0 else (per.leftover.size + perRow - 1) / perRow
-    val height = (200 + 100 + 220 + 70 + per.melds.size * (meldH + 12f) + 80 + leftRows * (th + 12f) + 40 + 200 + 110).toInt()
+    val leftList = if (pairMode) a.pairs.leftover else per.leftover
+    val groups = if (pairMode) a.pairs.pairs else per.melds
+    val pairsPerRow = 5
+    val groupRows = if (pairMode) (groups.size + pairsPerRow - 1) / pairsPerRow else groups.size
+    val groupRowH = if (pairMode) th + 12f else meldH + 12f
+    val leftRows = if (leftList.isEmpty()) 0 else (leftList.size + perRow - 1) / perRow
+    val height = (200 + 100 + 220 + 70 + groupRows * groupRowH + 80 + leftRows * (th + 12f) + 40 + 200 + 110).toInt()
     val bmp = ImageBitmap(width, height)
     val canvas = Canvas(bmp)
     CanvasDrawScope().draw(Density(1f, 1f), LayoutDirection.Ltr, canvas, Size(width.toFloat(), height.toFloat())) {
@@ -517,19 +522,33 @@ fun renderResultImage(a: Analysis, rules: Rules, measurer: TextMeasurer): ByteAr
             text(measurer, if (best) "EN DÜŞÜK CEZA" else "ceza", 0f, y + 156f, 26, if (best) GOLD else MUTED, center = x + cw / 2)
         }
         y += 240f
-        text(measurer, "PER ile (seri / grup)", 48f, y, 40, PRIMARY)
+        text(measurer, if (pairMode) "ÇİFT ile (${a.pairs.pairCount} çift)" else "PER ile (seri / grup)", 48f, y, 40, PRIMARY)
         y += 66f
-        for (m in per.melds) {
-            drawRoundRect(Color(0xFFEFF4F1), Offset(40f, y), Size(width - 80f, meldH), CornerRadius(18f))
-            for ((i, c) in m.withIndex()) drawTileBox(measurer, 52f + i * (tw + gap), y + 13f, tw, th, c)
-            y += meldH + 12f
+        if (pairMode) {
+            val pw = 2 * tw + gap + 24f
+            for ((gi, m) in groups.withIndex()) {
+                val r = gi / pairsPerRow
+                val col = gi % pairsPerRow
+                val px0 = 52f + col * (pw + 8f)
+                val py0 = y + r * groupRowH
+                drawRoundRect(Color(0xFFEFF4F1), Offset(px0 - 6f, py0 - 4f), Size(pw - 6f, th + 8f), CornerRadius(14f))
+                for ((i, c) in m.withIndex()) drawTileBox(measurer, px0 + i * (tw + gap), py0, tw, th, c)
+            }
+            y += groupRows * groupRowH
+            text(measurer, if (a.pairs.canOpen) "Çiftle açılabilir ✓" else "Çiftle açılamaz (${rules.openPairs - a.pairs.pairCount} çift eksik)", 48f, y + 6f, 32, if (a.pairs.canOpen) OK else WARN)
+        } else {
+            for (m in groups) {
+                drawRoundRect(Color(0xFFEFF4F1), Offset(40f, y), Size(width - 80f, meldH), CornerRadius(18f))
+                for ((i, c) in m.withIndex()) drawTileBox(measurer, 52f + i * (tw + gap), y + 13f, tw, th, c)
+                y += meldH + 12f
+            }
+            text(measurer, "Perlerdeki puan: ${per.points}   •   " + if (per.canOpen) "El açılabilir ✓" else "El açılamaz (${rules.openPoints - per.points} eksik)", 48f, y + 6f, 32, if (per.canOpen) OK else WARN)
         }
-        text(measurer, "Perlerdeki puan: ${per.points}   •   " + if (per.canOpen) "El açılabilir ✓" else "El açılamaz (${rules.openPoints - per.points} eksik)", 48f, y + 6f, 32, if (per.canOpen) OK else WARN)
         y += 70f
         if (leftRows > 0) {
             text(measurer, "Elde kalan taşlar", 48f, y, 32, MUTED)
             y += 50f
-            for ((i, c) in per.leftover.withIndex()) {
+            for ((i, c) in leftList.withIndex()) {
                 val r = i / perRow
                 val col = i % perRow
                 drawTileBox(measurer, 52f + col * (tw + gap), y + r * (th + 12f), tw, th, c)
@@ -537,9 +556,9 @@ fun renderResultImage(a: Analysis, rules: Rules, measurer: TextMeasurer): ByteAr
             y += leftRows * (th + 12f)
         }
         y += 24f
-        text(measurer, "ÇİFT ile: ${a.pairs.pairCount} çift   •   kalan taş ${a.pairs.penaltyRaw}   •   ceza ${a.pairs.penaltyFinal}", 48f, y, 32, TEXT)
+        text(measurer, if (pairMode) "Kalan taş ${a.pairs.penaltyRaw}  →  ×${rules.pairMultiplier}  =  ceza ${a.pairs.penaltyFinal}" else "ÇİFT ile: ${a.pairs.pairCount} çift   •   kalan taş ${a.pairs.penaltyRaw}   •   ceza ${a.pairs.penaltyFinal}", 48f, y, 32, TEXT)
         y += 70f
-        text(measurer, "Bitirme: " + if (per.canFinish) "Per ile bitebilir ✓" else if (a.pairs.canFinish) "Çift ile bitebilir ✓" else "Bu elle bitmez", 48f, y, 32, if (per.canFinish || a.pairs.canFinish) OK else MUTED)
+        text(measurer, "Bitirme: " + if (pairMode) (if (a.pairs.canFinish) "Çift ile bitebilir ✓" else "Bu elle bitmez") else if (per.canFinish) "Per ile bitebilir ✓" else if (a.pairs.canFinish) "Çift ile bitebilir ✓" else "Bu elle bitmez", 48f, y, 32, if ((if (pairMode) a.pairs.canFinish else (per.canFinish || a.pairs.canFinish))) OK else MUTED)
         text(measurer, "Per Ustası ile hesaplandı", 0f, height - 70f, 30, MUTED, center = width / 2f)
     }
     val px = IntArray(width * height)
