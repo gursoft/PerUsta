@@ -48,9 +48,22 @@ jobs:
         ./gradlew :composeApp:linkReleaseFrameworkIosArm64 --stacktrace
 
     - name: Xcode projesi
+      env:
+        TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
       run: |
         brew install xcodegen
-        cd iosApp && xcodegen generate
+        cd iosApp
+        # İmza ayarları yalnızca uygulama hedefine yazılır (Swift paketleri profil kabul etmez)
+        python3 - <<PY
+        import os
+        s = open('project.yml').read()
+        add = ('        CODE_SIGNING_ALLOWED: "YES"\n        CODE_SIGNING_REQUIRED: "YES"\n'
+               '        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: "Apple Distribution"\n'
+               '        DEVELOPMENT_TEAM: "%s"\n        PROVISIONING_PROFILE_SPECIFIER: "%s"\n' % (os.environ['TEAM_ID'], os.environ['PROFILE_NAME']))
+        s = s.replace('        CURRENT_PROJECT_VERSION: "1"\n', '        CURRENT_PROJECT_VERSION: "${{ github.run_number }}"\n' + add)
+        open('project.yml', 'w').write(s)
+        PY
+        xcodegen generate
 
     - name: Arşivle (imzalı)
       env:
@@ -59,9 +72,6 @@ jobs:
         cd iosApp
         xcodebuild -project PerUsta.xcodeproj -scheme PerUsta -configuration Release \
           -sdk iphoneos -destination 'generic/platform=iOS' -archivePath build/PerUsta.xcarchive \
-          CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Manual \
-          CODE_SIGN_IDENTITY="Apple Distribution" DEVELOPMENT_TEAM="$TEAM_ID" \
-          PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" CURRENT_PROJECT_VERSION=${{ github.run_number }} \
           archive
         cat > build/export.plist <<PL
         <?xml version="1.0" encoding="UTF-8"?>
