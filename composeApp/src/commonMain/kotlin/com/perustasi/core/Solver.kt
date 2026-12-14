@@ -255,7 +255,10 @@ object HandSolver {
         var fakeCount = 0
         for (t in hand) {
             if (!t.isValid) continue
-            if (t.fake) {
+            if (t.faceDown) {
+                // ters çevrilmiş taş okey (joker) sayılır
+                if (okeyKnown) jokers++ else unresolvedFakes++
+            } else if (t.fake) {
                 fakeCount++
                 if (okeyKnown) cnt[okeyColor * 13 + (okeyNumber - 1)]++ else unresolvedFakes++
             } else if (okeyKnown && t.color == okeyColor && t.number == okeyNumber) {

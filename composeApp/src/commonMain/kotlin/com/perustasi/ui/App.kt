@@ -189,13 +189,14 @@ fun App() {
                         val ok = t.isComplete && t.confidence >= 0.5f
                         hand.add(
                             HandTile(
-                                if (t.fake) Tile.fakeOkey() else Tile(t.color, t.number), !ok,
+                                if (t.faceDown) Tile.faceDown() else if (t.fake) Tile.fakeOkey() else Tile(t.color, t.number), !ok,
                                 TileBox(t.x.toFloat(), t.y.toFloat(), t.w.toFloat(), t.h.toFloat())
                             )
                         )
                     }
                     val unsure = hand.count { it.uncertain }
-                    status = note + if (hand.isEmpty()) "Taş bulunamadı. Döndürmeyi deneyin veya fotoğrafa dokunup taşları elle kutulayın."
+                    val down = hand.count { it.tile.faceDown }
+                    status = note + (if (down > 0) "$down ters taş okey sayıldı. " else "") + if (hand.isEmpty()) "Taş bulunamadı. Döndürmeyi deneyin veya fotoğrafa dokunup taşları elle kutulayın."
                     else "${hand.size} taş bulundu" + (if (unsure > 0) ", $unsure tanesi için emin değilim (kesikli çerçeve)." else ".") +
                         " Eksik taşı fotoğrafa dokunup kutu çizerek ekleyin."
                 } catch (e: Throwable) {
@@ -252,7 +253,7 @@ fun App() {
                 val t = withContext(Dispatchers.Default) {
                     TileDetector().readRegion(ov.px, ov.w, ov.h, b.x.toInt(), b.y.toInt(), b.w.toInt(), b.h.toInt())
                 }
-                val tile = if (t.fake) Tile.fakeOkey() else Tile(t.color, t.number)
+                val tile = if (t.faceDown) Tile.faceDown() else if (t.fake) Tile.fakeOkey() else Tile(t.color, t.number)
                 val sure = t.isComplete && t.confidence >= 0.5f
                 val ht = HandTile(tile, !sure, b)
                 hand.add(ht)
@@ -297,8 +298,8 @@ fun App() {
         }
 
         val okey = indicator?.let { okeyOf(it) }
-        val tiles = hand.map { it.tile }
-        val tilesKey = tiles.joinToString(",") { "${it.color}.${it.number}.${it.fake}" } + "|" + (indicator?.let { "${it.color}.${it.number}" } ?: "") + "|$rules"
+        val tiles = hand.map { it.tile.resolve(okey) }
+        val tilesKey = hand.joinToString(",") { "${it.tile.color}.${it.tile.number}.${it.tile.fake}" } + "|" + (indicator?.let { "${it.color}.${it.number}" } ?: "") + "|$rules"
         val analysis: Analysis? = remember(tilesKey) {
             if (tiles.isEmpty()) null else try { HandSolver.analyze(tiles, indicator, rules) } catch (e: Throwable) { null }
         }
@@ -308,7 +309,7 @@ fun App() {
                 historyPending = false
                 if (pro && ProManager.storeAvailable) {
                     val an = analysis
-                    HistoryStore.add(HistoryEntry(nowMillis(), indicator, hand.map { it.tile }, an?.per?.penalty ?: 0, an?.pairs?.penaltyFinal ?: 0))
+                    HistoryStore.add(HistoryEntry(nowMillis(), indicator, tiles, an?.per?.penalty ?: 0, an?.pairs?.penaltyFinal ?: 0))
                 }
             }
         }
@@ -497,7 +498,7 @@ fun App() {
                         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         for (ht in hand.toList()) {
-                            val joker = okey != null && !ht.tile.fake && ht.tile.color == okey.color && ht.tile.number == okey.number
+                            val joker = ht.tile.faceDown || (okey != null && !ht.tile.fake && ht.tile.color == okey.color && ht.tile.number == okey.number)
                             TileChip(ht.tile, small = true, joker = joker, uncertain = ht.uncertain, onClick = { pickerFor = PickerTarget.Edit(ht) })
                         }
                     }
@@ -716,6 +717,7 @@ private fun PhotoView(
         for ((t, b) in boxes) {
             val c = when {
                 t.tile.fake -> FAKE_COLOR
+                t.tile.faceDown -> GOLD
                 t.tile.color in 0..3 -> BOX[t.tile.color]
                 else -> BOX[3]
             }
@@ -726,7 +728,7 @@ private fun PhotoView(
                 style = Stroke(stroke, pathEffect = if (t.uncertain) PathEffect.dashPathEffect(floatArrayOf(stroke * 3, stroke * 2)) else null)
             )
             if (labels) {
-            val txt = if (t.tile.fake) "S" else if (t.tile.number in 1..13) t.tile.number.toString() else "?"
+            val txt = if (t.tile.fake) "S" else if (t.tile.faceDown) "O" else if (t.tile.number in 1..13) t.tile.number.toString() else "?"
             val m = measurer.measure(txt, TextStyle(color = c, fontSize = fs, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center))
             val pw = m.size.width + stroke * 4
             val ph = m.size.height + stroke
@@ -808,7 +810,7 @@ private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
 internal fun TileChip(tile: Tile, small: Boolean = false, joker: Boolean = false, uncertain: Boolean = false, mini: Boolean = false, onClick: (() -> Unit)? = null) {
     val w = if (mini) 25.dp else if (small) 32.dp else 44.dp
     val h = if (mini) 35.dp else if (small) 44.dp else 60.dp
-    val valid = tile.fake || (tile.color in 0..3 && tile.number in 1..13)
+    val valid = tile.fake || tile.faceDown || (tile.color in 0..3 && tile.number in 1..13)
     val shape = RoundedCornerShape(if (small) 6.dp else 8.dp)
     val ringColor = when {
         uncertain -> WARN
@@ -820,11 +822,11 @@ internal fun TileChip(tile: Tile, small: Boolean = false, joker: Boolean = false
         .border(if (uncertain || joker) 2.5.dp else 1.dp, ringColor, shape)
     if (onClick != null) m = m.clickable { onClick() }
     Box(m, contentAlignment = Alignment.Center) {
-        val label = if (tile.fake) "★" else if (tile.number >= 1) tile.number.toString() else "?"
-        val col = if (tile.fake) FAKE_COLOR else if (valid) INK[tile.color] else MUTED
+        val label = if (tile.fake) "★" else if (tile.faceDown) "O" else if (tile.number >= 1) tile.number.toString() else "?"
+        val col = if (tile.fake) FAKE_COLOR else if (tile.faceDown) GOLD else if (valid) INK[tile.color] else MUTED
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(label, color = col, fontWeight = FontWeight.ExtraBold, fontSize = if (mini) 12.sp else if (small) 15.sp else 20.sp)
-            if (valid && !tile.fake) Box(Modifier.size(if (mini) 4.dp else if (small) 5.dp else 7.dp).border(1.5.dp, col, CircleShape))
+            if (valid && !tile.fake && !tile.faceDown) Box(Modifier.size(if (mini) 4.dp else if (small) 5.dp else 7.dp).border(1.5.dp, col, CircleShape))
         }
     }
 }
@@ -1035,6 +1037,7 @@ private fun TilePickerDialog(title: String, initial: Tile?, allowFake: Boolean, 
                     }
                 }
                 if (allowFake) OutlinedButton(onClick = { onOk(Tile.fakeOkey()) }) { Text("★ Sahte okey") }
+                if (allowFake) OutlinedButton(onClick = { onOk(Tile.faceDown()) }) { Text("O Ters taş (okey sayılır)") }
                 if (onDelete != null) TextButton(onClick = onDelete) { Text("Taşı sil", color = BAD) }
             }
         },

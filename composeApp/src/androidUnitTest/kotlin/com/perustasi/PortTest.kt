@@ -25,6 +25,18 @@ class PortTest {
     }
 
     @Test
+    fun faceDownTileCountsAsOkey() {
+        // gösterge kırmızı 4 -> okey kırmızı 5; ters taş okey sayılır ve K3-K4 ile per kurar
+        val hand = listOf(t(0, 3), t(0, 4), Tile.faceDown())
+        val a = HandSolver.analyze(hand, t(0, 4), Rules())
+        assertEquals(1, a.jokers)
+        assertEquals(1, a.per.melds.size)
+        assertEquals(0, a.per.penalty)
+        // gösterge yokken çökmemeli
+        HandSolver.analyze(hand, null, Rules())
+    }
+
+    @Test
     fun solverUsesJoker() {
         // gösterge kırmızı 4 -> okey kırmızı 5
         val hand = listOf(t(0, 3), t(0, 4), t(0, 5))
@@ -43,7 +55,8 @@ class PortTest {
         for (f in files) {
             val img = Png.decode(f.readBytes())
             val res = TileDetector().detect(img.px, img.w, img.h)
-            val got = res.tiles.map { if (it.fake) "F" else "" + "RYBK".getOrElse(it.color) { '?' } + it.number }.toMutableList()
+            assertEquals(0, res.tiles.count { it.faceDown }, "ters taş yanlış bulundu: ${f.name}")
+            val got = res.tiles.filter { !it.faceDown }.map { if (it.fake) "F" else "" + "RYBK".getOrElse(it.color) { '?' } + it.number }.toMutableList()
             val truth = File(f.path.removeSuffix(".png") + ".txt").readLines().filter { it.isNotBlank() }
                 .map { it.trim().split(Regex("\\s+")).last() }
             total += truth.size

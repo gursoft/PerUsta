@@ -17,6 +17,7 @@ class DetectedTile {
     var color = -1
     var number = 0
     var fake = false
+    var faceDown = false
     var confidence = 0f
     var x = 0
     var y = 0
@@ -26,7 +27,7 @@ class DetectedTile {
     var cSat = 0.0
     var cMx = 0.0
     var blueHue = false
-    val isComplete: Boolean get() = fake || (color >= 0 && number >= 1)
+    val isComplete: Boolean get() = fake || faceDown || (color >= 0 && number >= 1)
 }
 
 class DetectionResult(
@@ -123,7 +124,87 @@ class TileDetector {
         addSideways(sc, tiles, tileW, tileH)
         assignRows(tiles)
         fixBlackBlue(tiles)
+        addFaceDown(sc, tiles, tileW, tileH)
         return res
+    }
+
+    /**
+     * Ters çevrilmiş taş: yüzünde rakam yok, düz fildişi bir arka yüz görünür. Aynı satırda iki taş arasında
+     * 1 taş genişliğinden fazla boşluk varsa ve o boşluk komşu taşlar gibi fildişi + mürekkepsizse (ahşap/boş
+     * ıstaka değilse) oraya "ters taş" eklenir; ters taş okey (joker) sayılır.
+     */
+    private fun addFaceDown(sc: Scene, tiles: MutableList<DetectedTile>, tileW: Double, tileH: Double) {
+        if (tiles.size < 2) return
+        val found = ArrayList<DetectedTile>()
+        val rows = tiles.filter { !it.faceDown }.groupBy { it.row }
+        for ((row, list) in rows) {
+            val rt = list.sortedBy { it.x }
+            for (i in 0 until rt.size - 1) {
+                val a = rt[i]
+                val b = rt[i + 1]
+                val dx = (b.x - a.x).toDouble()
+                val k = (dx / tileW).roundToInt()
+                if (k < 2 || k > 4 || abs(dx - k * tileW) > 0.3 * tileW) continue
+                for (j in 1 until k) {
+                    val x = a.x + dx * j / k
+                    val y = a.y + (b.y - a.y) * j.toDouble() / k
+                    if (!blankIvory(sc, x, y, tileW, tileH, a, b)) continue
+                    val t = DetectedTile()
+                    t.faceDown = true
+                    t.confidence = 0.9f
+                    t.row = row
+                    t.x = x.roundToInt()
+                    t.y = y.roundToInt()
+                    t.w = tileW.roundToInt()
+                    t.h = tileH.roundToInt()
+                    found.add(t)
+                }
+            }
+        }
+        if (found.isEmpty()) return
+        tiles.addAll(found)
+        tiles.sortWith(compareBy<DetectedTile> { it.row }.thenBy { it.x })
+    }
+
+    /** Kutunun içi komşu taşların yüzü kadar parlak/düşük doygunlukta ve mürekkepsiz (düz) mü? */
+    private fun blankIvory(sc: Scene, x: Double, y: Double, tileW: Double, tileH: Double, a: DetectedTile, b: DetectedTile): Boolean {
+        fun stats(cx: Double, cy: Double): DoubleArray? {
+            val x0 = (cx + 0.2 * tileW).toInt().coerceIn(0, sc.w - 1)
+            val x1 = (cx + 0.8 * tileW).toInt().coerceIn(0, sc.w - 1)
+            val y0 = (cy + 0.25 * tileH).toInt().coerceIn(0, sc.h - 1)
+            val y1 = (cy + 0.75 * tileH).toInt().coerceIn(0, sc.h - 1)
+            if (x1 - x0 < 4 || y1 - y0 < 4) return null
+            var n = 0
+            var sv = 0.0
+            var ss = 0.0
+            var sv2 = 0.0
+            val vs = ArrayList<Double>()
+            for (yy in y0..y1 step 2) for (xx in x0..x1 step 2) {
+                val p = sc.img[yy * sc.w + xx]
+                val r = (p shr 16) and 255
+                val g = (p shr 8) and 255
+                val bl = p and 255
+                val mx = max(r, max(g, bl))
+                val mn = min(r, min(g, bl))
+                val v = mx / 255.0
+                val s = if (mx == 0) 0.0 else (mx - mn).toDouble() / mx
+                sv += v; ss += s; sv2 += v * v; n++
+                vs.add(v)
+            }
+            if (n < 16) return null
+            val mean = sv / n
+            val sd = kotlin.math.sqrt(max(0.0, sv2 / n - mean * mean))
+            vs.sort()
+            val dark = vs.count { it < 0.6 * vs[vs.size / 2] }.toDouble() / n
+            return doubleArrayOf(mean, ss / n, sd, dark)
+        }
+        val s = stats(x, y) ?: return false
+        val na = stats(a.x.toDouble(), a.y.toDouble()) ?: return false
+        val nb = stats(b.x.toDouble(), b.y.toDouble()) ?: return false
+        val refV = (na[0] + nb[0]) / 2
+        val refS = (na[1] + nb[1]) / 2
+        // fildişi: komşular kadar parlak, doygunluk komşulara yakın, düz (rakam yok)
+        return s[0] >= 0.8 * refV && s[1] <= refS + 0.12 && s[2] <= 0.10 && s[3] <= 0.03
     }
 
     /** Yatay hizalı rakam grubu sayısı: ıstaka satırları düzse yüksek. */
