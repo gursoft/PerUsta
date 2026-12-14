@@ -20,13 +20,23 @@ import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import platform.CoreFoundation.CFDataGetBytePtr
 import platform.CoreFoundation.CFRelease
+import platform.CoreGraphics.CGBitmapContextCreate
+import platform.CoreGraphics.CGBitmapContextCreateImage
+import platform.CoreGraphics.CGColorSpaceCreateDeviceRGB
+import platform.CoreGraphics.CGColorSpaceRelease
+import platform.CoreGraphics.CGContextRelease
 import platform.CoreGraphics.CGDataProviderCopyData
+import platform.CoreGraphics.CGImageAlphaInfo
+import platform.CoreGraphics.CGImageRelease
+import platform.CoreGraphics.kCGBitmapByteOrder32Little
 import platform.CoreGraphics.CGImageGetBytesPerRow
 import platform.CoreGraphics.CGImageGetDataProvider
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGSizeMake
-import platform.Foundation.NSData
-import platform.Foundation.create
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import platform.Foundation.*
 import platform.UIKit.UIApplication
 import platform.UIKit.UIGraphicsBeginImageContextWithOptions
 import platform.UIKit.UIGraphicsEndImageContext
@@ -100,6 +110,60 @@ actual fun argbToImageBitmap(px: IntArray, w: Int, h: Int): ImageBitmap {
     val bmp = Bitmap()
     bmp.installPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.PREMUL), bytes, w * 4)
     return Image.makeFromBitmap(bmp).toComposeImageBitmap()
+}
+
+actual fun encodeJpeg(px: IntArray, w: Int, h: Int, quality: Int): ByteArray {
+    val cs = CGColorSpaceCreateDeviceRGB()
+    var out: ByteArray? = null
+    px.usePinned { pin ->
+        // Int ARGB, küçük-endian bellekte B,G,R,A: 32Little + ilk bayt (A) atlanır
+        val ctx = CGBitmapContextCreate(
+            pin.addressOf(0), w.toULong(), h.toULong(), 8.toULong(), (w * 4).toULong(), cs,
+            CGImageAlphaInfo.kCGImageAlphaNoneSkipFirst.value or kCGBitmapByteOrder32Little
+        )
+        val cg = CGBitmapContextCreateImage(ctx)
+        if (cg != null) {
+            val ui = UIImage.imageWithCGImage(cg)
+            out = UIImageJPEGRepresentation(ui, quality / 100.0)?.toByteArray()
+            CGImageRelease(cg)
+        }
+        CGContextRelease(ctx)
+    }
+    CGColorSpaceRelease(cs)
+    return out ?: throw IllegalStateException("JPEG oluşturulamadı")
+}
+
+actual suspend fun httpPost(url: String, headers: Map<String, String>, body: String): HttpResult =
+    suspendCancellableCoroutine { cont ->
+        val nsUrl = NSURL.URLWithString(url)
+        if (nsUrl == null) {
+            cont.resumeWithException(IllegalArgumentException("Geçersiz adres"))
+        } else {
+            val req = NSMutableURLRequest.requestWithURL(nsUrl)
+            req.setHTTPMethod("POST")
+            req.setTimeoutInterval(120.0)
+            for ((k, v) in headers) req.setValue(v, forHTTPHeaderField = k)
+            req.setHTTPBody(body.encodeToByteArray().toNSData())
+            val task = NSURLSession.sharedSession.dataTaskWithRequest(req) { data, response, error ->
+                if (error != null) {
+                    cont.resumeWithException(IllegalStateException(error.localizedDescription))
+                } else {
+                    val code = (response as? NSHTTPURLResponse)?.statusCode?.toInt() ?: 0
+                    val text = data?.toByteArray()?.decodeToString() ?: ""
+                    cont.resume(HttpResult(code, text))
+                }
+            }
+            cont.invokeOnCancellation { task.cancel() }
+            task.resume()
+        }
+    }
+
+actual object Prefs {
+    actual fun get(key: String): String? = NSUserDefaults.standardUserDefaults.stringForKey(key)
+
+    actual fun put(key: String, value: String) {
+        NSUserDefaults.standardUserDefaults.setObject(value, forKey = key)
+    }
 }
 
 private class PickerDelegate(val onImage: (ByteArray) -> Unit) : NSObject(),

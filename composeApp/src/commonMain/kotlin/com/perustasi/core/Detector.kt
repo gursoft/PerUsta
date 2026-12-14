@@ -73,23 +73,29 @@ private class ColorInfo(val color: Int, val sat: Double, val mx: Double, val blu
 
 class TileDetector {
     fun detect(argb: IntArray, w: Int, h: Int): DetectionResult {
-        val ds = ImageOps.downscale(argb, w, h, MAX_SIDE)
+        val ds0 = ImageOps.downscale(argb, w, h, MAX_SIDE)
+        // Istaka çok yatıksa (ör. 30-45°) ince düzeltme yetmez: önce kaba açı araması.
+        val coarse = coarseAngle(ds0)
+        val ds = if (coarse == 0.0) ds0 else {
+            val r = ImageOps.rotateExpand(ds0.px, ds0.w, ds0.h, coarse)
+            ImageOps.downscale(r.px, r.w, r.h, MAX_SIDE)
+        }
         var img = ds.px
         val iw = ds.w
         val ih = ds.h
-        var applied = 0.0
+        var applied = -coarse
         var sc = analyzeScene(img, iw, ih)
         if (abs(sc.angle) > 1.0 * PI / 180 && sc.groups.size >= 4) {
             val a = sc.angle
             var cand = ImageOps.rotate(img, iw, ih, -a)
             var s2 = analyzeScene(cand, iw, ih)
             if (s2.groups.size >= 0.75 * sc.groups.size && abs(s2.angle) < abs(a)) {
-                sc = s2; img = cand; applied = a
+                sc = s2; img = cand; applied += a
             } else {
                 cand = ImageOps.rotate(img, iw, ih, a)
                 s2 = analyzeScene(cand, iw, ih)
                 if (s2.groups.size >= 0.75 * sc.groups.size && abs(s2.angle) < abs(a)) {
-                    sc = s2; img = cand; applied = -a
+                    sc = s2; img = cand; applied -= a
                 }
             }
         }
@@ -109,12 +115,199 @@ class TileDetector {
             t.y = (g.y0 - 0.2 * tileH).roundToInt()
             tiles.add(t)
         }
+        // emin olunmayan bir kutu, emin olunan bir taşın üstüne biniyorsa (masadaki taşlar, gölge) at
+        val sure = tiles.filter { it.isComplete && it.confidence >= 0.5f }
+        tiles.removeAll { t ->
+            (!t.isComplete || t.confidence < 0.5f) && sure.any { abs(it.x - t.x) < 0.6 * tileW && abs(it.y - t.y) < 0.75 * tileH }
+        }
+        addSideways(sc, tiles, tileW, tileH)
         assignRows(tiles)
         fixBlackBlue(tiles)
         return res
     }
 
-    private fun analyzeScene(px: IntArray, w: Int, h: Int): Scene {
+    /** Yatay hizalı rakam grubu sayısı: ıstaka satırları düzse yüksek. */
+    private fun rowScore(sc: Scene): Int {
+        if (sc.hd <= 0) return 0
+        var n = 0
+        for (a in sc.groups) {
+            for (b in sc.groups) {
+                if (a === b) continue
+                val dx = abs(b.cx - a.cx)
+                val dy = abs(b.cy - a.cy)
+                if (dx >= 1.4 * sc.hd && dx <= 3.6 * sc.hd && dy < 0.35 * sc.hd) { n++; break }
+            }
+        }
+        return n
+    }
+
+    private fun coarseAngle(r: Raster): Double {
+        val sm = ImageOps.downscale(r.px, r.w, r.h, COARSE_SIDE)
+        val base = analyzeScene(sm.px, sm.w, sm.h)
+        var best = rowScore(base)
+        if (best >= 8 && best >= 0.7 * base.groups.size) return 0.0
+        var bestA = 0.0
+        for (deg in COARSE_ANGLES) {
+            val a = deg * PI / 180
+            val rr = ImageOps.rotateExpand(sm.px, sm.w, sm.h, a)
+            val s = rowScore(analyzeScene(rr.px, rr.w, rr.h))
+            if (s > best * 1.2 + 1) { best = s; bestA = a }
+        }
+        return bestA
+    }
+
+    /** Istakada yan yatmış (90° dönmüş) taşları bulur: görüntü ±90° döndürülüp aynı rakam boyuyla taranır. */
+    private fun addSideways(sc: Scene, tiles: ArrayList<DetectedTile>, tileW: Double, tileH: Double) {
+        if (sc.hd <= 0 || tiles.isEmpty()) return
+        val w = sc.w
+        val h = sc.h
+        val rowCys = tiles.map { it.y + it.h / 2.0 }
+        val cands = ArrayList<DetectedTile>()
+        for (cw in booleanArrayOf(true, false)) {
+            val r = if (cw) ImageOps.rot90cw(sc.img, w, h) else ImageOps.rot90ccw(sc.img, w, h)
+            val rs = analyzeScene(r.px, r.w, r.h, sc.hd)
+            for (g in rs.groups) {
+                if (g.w > 2.4 * sc.hd) continue
+                val t = readGroup(rs, g)
+                if (!t.isComplete || t.fake || t.confidence < 0.55f) continue
+                // döndürülmüş çerçeveden asıl çerçeveye
+                val ox0: Int; val ox1: Int; val oy0: Int; val oy1: Int
+                if (cw) { ox0 = g.y0; ox1 = g.y1; oy0 = h - 1 - g.x1; oy1 = h - 1 - g.x0 }
+                else { ox0 = w - 1 - g.y1; ox1 = w - 1 - g.y0; oy0 = g.x0; oy1 = g.x1 }
+                val cx = (ox0 + ox1) / 2.0
+                val cy = (oy0 + oy1) / 2.0
+                if (rowCys.none { abs(it - cy) < 0.5 * tileH }) continue
+                t.w = tileH.roundToInt()
+                t.h = tileW.roundToInt()
+                t.x = (cx - tileH / 2).roundToInt()
+                t.y = (cy - tileW / 2).roundToInt()
+                cands.add(t)
+            }
+        }
+        cands.sortByDescending { it.confidence }
+        val added = ArrayList<DetectedTile>()
+        for (c in cands) {
+            val ccx = c.x + c.w / 2.0
+            val ccy = c.y + c.h / 2.0
+            if (added.any { abs(it.x + it.w / 2.0 - ccx) < 0.6 * tileW && abs(it.y + it.h / 2.0 - ccy) < 0.6 * tileH }) continue
+            val clash = tiles.filter { abs(it.x + it.w / 2.0 - ccx) < 0.85 * tileW && abs(it.y + it.h / 2.0 - ccy) < 0.6 * tileH }
+            if (clash.any { it.isComplete && it.confidence >= 0.5f }) continue
+            tiles.removeAll(clash)
+            c.confidence = min(c.confidence, 0.6f)
+            added.add(c)
+        }
+        tiles.addAll(added)
+    }
+
+    /**
+     * Kullanıcının çizdiği kutudaki tek taşı okur. Koordinatlar [px] görüntüsüne göredir.
+     * Okunamazsa renk -1 / sayı 0 döner.
+     */
+    fun readRegion(px: IntArray, w: Int, h: Int, rx: Int, ry: Int, rw: Int, rh: Int): DetectedTile {
+        val x0 = rx.coerceIn(0, w - 1)
+        val y0 = ry.coerceIn(0, h - 1)
+        val cw = min(rw, w - x0)
+        val ch = min(rh, h - y0)
+        val empty = DetectedTile().also { it.x = rx; it.y = ry; it.w = rw; it.h = rh }
+        if (cw < 6 || ch < 6) return empty
+        // yatık taş: kutu enine uzunsa iki yönü de dene
+        val crop = ImageOps.cropScale(px, w, h, x0, y0, cw, ch, if (cw > ch * 1.15) (240.0 * ch / cw).roundToInt().coerceAtLeast(80) else 240)
+        val tries = ArrayList<Raster>()
+        tries.add(crop)
+        if (cw > ch * 1.15) {
+            tries.add(ImageOps.rot90cw(crop.px, crop.w, crop.h))
+            tries.add(ImageOps.rot90ccw(crop.px, crop.w, crop.h))
+        }
+        var best: DetectedTile? = null
+        for (r in tries) {
+            val t = readSingle(r) ?: continue
+            if (best == null || score(t) > score(best)) best = t
+        }
+        val out = best ?: return empty
+        out.x = rx; out.y = ry; out.w = rw; out.h = rh
+        return out
+    }
+
+    private fun score(t: DetectedTile) = t.confidence + (if (t.isComplete) 1f else 0f)
+
+    private fun readSingle(r: Raster): DetectedTile? {
+        val w = r.w
+        val h = r.h
+        val n = w * h
+        val value = FloatArray(n)
+        val sat = FloatArray(n)
+        for (i in 0 until n) {
+            val p = r.px[i]
+            val rr = (p shr 16) and 255
+            val g = (p shr 8) and 255
+            val b = p and 255
+            val mx = max(rr, max(g, b))
+            val mn = min(rr, min(g, b))
+            value[i] = mx / 255f
+            sat[i] = if (mx == 0) 0f else (mx - mn).toFloat() / mx
+        }
+        val sortedV = value.copyOf().also { it.sort() }
+        val vFace = sortedV[(0.8 * (n - 1)).toInt()]
+        if (vFace < 0.2f) return null
+        val faceSats = ArrayList<Float>()
+        for (i in 0 until n) if (value[i] >= 0.8f * vFace) faceSats.add(sat[i])
+        faceSats.sort()
+        val sFace = if (faceSats.isEmpty()) 0.15f else faceSats[faceSats.size / 2]
+        val ink = BooleanArray(n)
+        for (i in 0 until n) ink[i] = value[i] < 0.72f * vFace || sat[i] > sFace + 0.22f
+        val lab = BooleanArray(n)
+        val queue = IntArray(n)
+        val blobs = ArrayList<Blob>()
+        val minArea = max(20, (0.002 * n).toInt())
+        for (s0 in 0 until n) {
+            if (!ink[s0] || lab[s0]) continue
+            var qh = 0
+            var qt = 0
+            queue[qt++] = s0
+            lab[s0] = true
+            var minx = w; var miny = h; var maxx = 0; var maxy = 0
+            while (qh < qt) {
+                val p = queue[qh++]
+                val px0 = p % w
+                val py0 = p / w
+                if (px0 < minx) minx = px0
+                if (px0 > maxx) maxx = px0
+                if (py0 < miny) miny = py0
+                if (py0 > maxy) maxy = py0
+                for (dy in -1..1) {
+                    val yy = py0 + dy
+                    if (yy < 0 || yy >= h) continue
+                    for (dx in -1..1) {
+                        val xx = px0 + dx
+                        if (xx < 0 || xx >= w) continue
+                        val q = yy * w + xx
+                        if (ink[q] && !lab[q]) { lab[q] = true; queue[qt++] = q }
+                    }
+                }
+            }
+            val touches = minx <= 1 || miny <= 1 || maxx >= w - 2 || maxy >= h - 2
+            if (!touches && qt >= minArea) blobs.add(Blob(minx, miny, maxx, maxy, qt, queue.copyOf(qt)))
+        }
+        // kenara yakın ince gölge/aralık çizgilerini at
+        val cand = blobs.filter {
+            it.h >= 0.15 * h && it.h <= 0.8 * h && it.w.toDouble() / it.h <= 1.4 && it.cx >= 0.12 * w && it.cx <= 0.88 * w
+        }
+        if (cand.isEmpty()) return null
+        // en büyük alanlı leke rakamdır; aynı satırdaki benzer boydakiler (10..13) onunla gruplanır
+        val ref = cand.maxByOrNull { it.area }!!
+        val hd = ref.h
+        val row = cand.filter { it.h >= 0.8 * hd && it.h <= 1.25 * hd && abs(it.cy - ref.cy) < 0.5 * hd }
+        val sc = Scene(r.px, w, h)
+        sc.hd = hd
+        val g = Group()
+        for (b in row) g.add(b)
+        val t = readGroup(sc, g)
+        // tek taşta karşılaştıracak komşu yok: soluk mavi tonlu "mavi" çoğunlukla loş ışıkta siyahtır
+        if (!t.fake && t.color == Tile.BLUE && t.blueHue && t.cSat < 0.4) t.color = Tile.BLACK
+        return t
+    }
+
+    private fun analyzeScene(px: IntArray, w: Int, h: Int, forcedHd: Int = 0): Scene {
         val sc = Scene(px, w, h)
         val n = w * h
         val sat = FloatArray(n)
@@ -299,25 +492,27 @@ class TileDetector {
             val asp = b.w.toDouble() / b.h
             if (b.h >= 9 && b.h <= 0.25 * h && asp >= 0.08 && asp <= 1.3) cand.add(b)
         }
-        if (cand.size < 3) return sc
-        val best = IntArray(cand.size)
-        var maxCount = 0
-        for (i in cand.indices) {
-            val hi = cand[i].h
-            var c = 0
-            for (o in cand) if (abs(o.h - hi) <= 0.18 * hi) c++
-            best[i] = c
-            maxCount = max(maxCount, c)
-        }
-        val minCount = max(5, (0.5 * maxCount).toInt())
-        var hd = 0
-        for (i in cand.indices) {
-            if (best[i] >= minCount && cand[i].h > hd) {
+        var hd = forcedHd
+        if (hd <= 0) {
+            if (cand.size < 3) return sc
+            val best = IntArray(cand.size)
+            var maxCount = 0
+            for (i in cand.indices) {
                 val hi = cand[i].h
-                val hs = ArrayList<Int>()
-                for (o in cand) if (abs(o.h - hi) <= 0.18 * hi) hs.add(o.h)
-                hs.sort()
-                hd = hs[hs.size / 2]
+                var c = 0
+                for (o in cand) if (abs(o.h - hi) <= 0.18 * hi) c++
+                best[i] = c
+                maxCount = max(maxCount, c)
+            }
+            val minCount = max(5, (0.5 * maxCount).toInt())
+            for (i in cand.indices) {
+                if (best[i] >= minCount && cand[i].h > hd) {
+                    val hi = cand[i].h
+                    val hs = ArrayList<Int>()
+                    for (o in cand) if (abs(o.h - hi) <= 0.18 * hi) hs.add(o.h)
+                    hs.sort()
+                    hd = hs[hs.size / 2]
+                }
             }
         }
         if (hd <= 0) return sc
@@ -739,5 +934,7 @@ class TileDetector {
 
     companion object {
         const val MAX_SIDE = 1400
+        private const val COARSE_SIDE = 900
+        private val COARSE_ANGLES = intArrayOf(-15, 15, -30, 30, -45, 45)
     }
 }

@@ -12,9 +12,16 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.exifinterface.media.ExifInterface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlin.math.max
 
 actual fun decodeImage(bytes: ByteArray, maxSide: Int): DecodedImage? {
@@ -52,6 +59,45 @@ actual fun decodeImage(bytes: ByteArray, maxSide: Int): DecodedImage? {
 
 actual fun argbToImageBitmap(px: IntArray, w: Int, h: Int): ImageBitmap =
     Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).asImageBitmap()
+
+actual fun encodeJpeg(px: IntArray, w: Int, h: Int, quality: Int): ByteArray {
+    val bmp = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    val out = ByteArrayOutputStream()
+    bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
+    return out.toByteArray()
+}
+
+actual suspend fun httpPost(url: String, headers: Map<String, String>, body: String): HttpResult = withContext(Dispatchers.IO) {
+    val c = URL(url).openConnection() as HttpURLConnection
+    try {
+        c.requestMethod = "POST"
+        c.connectTimeout = 20000
+        c.readTimeout = 120000
+        c.doOutput = true
+        for ((k, v) in headers) c.setRequestProperty(k, v)
+        c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val code = c.responseCode
+        val stream = if (code in 200..299) c.inputStream else (c.errorStream ?: c.inputStream)
+        val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+        HttpResult(code, text)
+    } finally {
+        c.disconnect()
+    }
+}
+
+actual object Prefs {
+    private var sp: SharedPreferences? = null
+
+    fun init(ctx: Context) {
+        sp = ctx.applicationContext.getSharedPreferences("perusta", Context.MODE_PRIVATE)
+    }
+
+    actual fun get(key: String): String? = sp?.getString(key, null)
+
+    actual fun put(key: String, value: String) {
+        sp?.edit()?.putString(key, value)?.apply()
+    }
+}
 
 @Composable
 actual fun rememberImagePicker(onImage: (ByteArray) -> Unit): ImagePicker {
