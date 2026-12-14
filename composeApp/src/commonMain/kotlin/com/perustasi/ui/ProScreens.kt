@@ -472,13 +472,13 @@ private fun DrawScope.drawTileBox(m: TextMeasurer, x: Float, y: Float, w: Float,
     drawRoundRect(Color(0xFFFFFBEF), Offset(x, y), Size(w, h), CornerRadius(10f))
     drawRoundRect(if (joker) GOLD else Color(0xFFD3CAA8), Offset(x, y), Size(w, h), CornerRadius(10f), style = Stroke(if (joker) 5f else 2f))
     val label = if (c.unresolvedFake) "★" else c.number.toString()
-    val tm = m.measure(label, TextStyle(color = ink, fontSize = 38.sp, fontWeight = FontWeight.ExtraBold))
+    val tm = m.measure(label, TextStyle(color = ink, fontSize = 38.sp, fontWeight = FontWeight.ExtraBold), density = Density(1f, 1f))
     drawText(tm, topLeft = Offset(x + (w - tm.size.width) / 2f, y + (h - tm.size.height) / 2f - 6f))
     if (!c.unresolvedFake) drawCircle(ink, 6f, Offset(x + w / 2f, y + h - 14f), style = Stroke(3f))
 }
 
 private fun DrawScope.text(m: TextMeasurer, s: String, x: Float, y: Float, size: Int, color: Color, bold: Boolean = true, center: Float? = null) {
-    val tm = m.measure(s, TextStyle(color = color, fontSize = size.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal))
+    val tm = m.measure(s, TextStyle(color = color, fontSize = size.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal), density = Density(1f, 1f))
     drawText(tm, topLeft = Offset(if (center != null) center - tm.size.width / 2f else x, y))
 }
 
